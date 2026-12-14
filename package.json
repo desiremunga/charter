@@ -1,0 +1,44 @@
+{
+  "name": "@mosaic/charter",
+  "version": "0.1.0",
+  "description": "Charter — portable, verifiable delegation receipts for AI agents. Grant authority to an agent, enforce it at a HyperCycle node, prove it to any third party.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./hypercycle": "./src/hypercycle/index.js",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "charter": "bin/charter.js"
+  },
+  "files": [
+    "src/",
+    "bin/",
+    "README.md",
+    "docs/DESIGN.md"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "demo": "node examples/demo.js"
+  },
+  "keywords": [
+    "agent-authority",
+    "delegation-receipt",
+    "hypercycle",
+    "midnight",
+    "mosaic",
+    "authorization",
+    "did-key",
+    "ed25519",
+    "attestation"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/desiremunga/charter.git"
+  }
+}

@@ -1,0 +1,9 @@
+node_modules/
+*.log
+.env
+.env.*
+*.pem
+*.key
+charter.json
+revoked.json
+.DS_Store

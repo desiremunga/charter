@@ -1,0 +1,302 @@
+# Charter
+
+**Portable, verifiable delegation receipts for AI agents.**
+
+> Attestor proves *what happened*.
+> Charter proves *what was allowed*.
+
+A Charter is a signed statement that a **principal** authorised a **delegatee**
+to act within a bounded **scope**, until a deadline, under explicit
+**boundaries** — and which any third party can verify without trusting the
+issuer, the agent, or the network.
+
+Phase 0 (this repo) is the signed, verifiable, enforceable core with **no
+zero-knowledge dependency**. Phase 1 swaps the issuer signature for a Midnight
+credential presentation without changing the claim names or the enforcement
+rules.
+
+---
+
+## Why it exists
+
+There is a hole between the standards that exist:
+
+| Standard | Covers | Leaves open |
+|---|---|---|
+| **A2A** | agent-to-agent messaging | *"does not define the scope, representation, validity, or revocation semantics of the authorization decision"* |
+| **IETF `draft-nelson-agent-delegation-receipts`** | the grant | a JWS — **full disclosure**; selective disclosure, revocation distribution and key management are explicitly **out of scope** |
+| **AP2 mandates** | payment authority | payments only |
+| **PACT** | consumer consent | closed 3-party, 1-hour tokens |
+| **UCAN** | delegation chains | no ZK, no revocation registry, dormant |
+| **ERC-8004** | identity + reputation | who an agent *is*, not what it was *granted* |
+| **Mosaic agent grants** | real, working grants | a **local ACL** — not portable, not third-party-verifiable, not delegatable |
+| **HyperCycle** | execution + settlement | **no** consent/authority/revocation primitive at all |
+
+So: nothing lets an agent prove to a stranger *"a human authorised me to do
+this, within these limits, until this date"* — privately, revocably, and
+without a directory lookup.
+
+**Charter fills that hole, and it is the exact complement to Attestor.**
+Attestor is execution evidence. Charter is authority evidence.
+
+---
+
+## How the three stacks divide the work
+
+```
+   Mosaic                     Charter                     HyperCycle
+   ──────                     ───────                     ──────────
+   principal signs   ──────▶  signed envelope  ──────▶    node verifies
+   Vault holds the            scope + boundaries           before serving
+   delegation                    │                         │
+                                 │                         ▼
+                                 │                    call allowed / refused
+                                 ▼
+   Phase 1: Midnight credential presentation
+            (selective disclosure, revocation registry,
+             holder binding — claim names unchanged)
+```
+
+- **Mosaic** — the issuing surface. A principal signs a Charter for an agent
+  in its Vault. Mosaic stays the directory *and* becomes the root of trust for
+  authority.
+- **HyperCycle** — the enforcement surface. A node verifies the Charter
+  before serving a call. Scope and budget are enforced at the node, so a
+  delegation-bearing call is auditable in a way a payment proof is not.
+- **Midnight** — the privacy and revocation engine (Phase 1). The claim names
+  are already shaped to map onto Midnight's credential circuits:
+
+  | Charter need | Midnight circuit |
+  |---|---|
+  | constraints committed, not public | `issuerScopeCommitment` |
+  | principal → agent delegation chain | `assertValidSignerAuthorizationProof` |
+  | only the delegatee can use it | `assertValidExplicitHolderBinding` |
+  | revocation | `assertValidRegistryBoundStatusBinding` |
+
+---
+
+## Install
+
+```bash
+cd charter
+npm test          # 53 tests
+node examples/demo.js
+```
+
+No dependencies. Node >= 20. Windows, Linux, macOS.
+
+---
+
+## Use
+
+### Issue
+
+```js
+import { issueCharter, generateKeyPair } from '@mosaic/charter';
+
+const principal = generateKeyPair();
+const agent = generateKeyPair();
+
+const charter = issueCharter({
+  issuerPrivateKey: principal.privateKey,
+  issuerDid: principal.did,
+  principalDid: principal.did,
+  delegateeDid: agent.did,
+  scope: ['hypercycle://*/aim/*/mail/**'],
+  boundaries: {
+    maxSpend: { amount: 5000, currency: 'USDC' },
+    maxCalls: 10,
+  },
+  instructions: 'Only send to the addresses on the whitelist.',
+  ttlSeconds: 3600,
+});
+```
+
+The envelope is ~900 bytes. `instructions` is **committed as a hash, never
+carried** — the operator's private instructions travel out of band to the
+delegatee only.
+
+### Verify
+
+```js
+import { verifyCharter } from '@mosaic/charter';
+
+const result = verifyCharter(charter);
+// -> { ok: true, delegationId, chain, issuerDid, claims }
+```
+
+Verification is pure and offline: the issuer's `did:key` *is* the public key,
+so no registry lookup is needed.
+
+### Enforce (node side)
+
+```js
+import { createCharterGuard, BudgetLedger } from '@mosaic/charter/hypercycle';
+
+const guard = createCharterGuard({
+  authority: 'node-eu-1',
+  priceOf: (path) => ({ amount: 100, currency: 'USDC' }),
+  ledger: new BudgetLedger(),
+  revoked,                       // Map of revoked delegation ids
+  resolveParent,                 // (id) => parentCharter | null
+});
+
+const decision = guard(req);    // throws CharterError on refusal
+```
+
+### Call (agent side)
+
+```js
+import { CharterClient } from '@mosaic/charter/hypercycle';
+
+const client = new CharterClient({
+  node: 'http://node-eu-1:8000',
+  delegateeKey: agent.privateKey,
+  charter,
+  privateKey: operatorKey,
+  sender: operatorAddress,
+});
+client.useSigner((msg) => signMessage(operatorKey, msg));
+
+await client.callAim({ slot: 0, actionPath: 'mail/envelope', payload: { bucket: 'b' } });
+```
+
+---
+
+## The wire format
+
+Two headers ride along with an AIM Protocol V2 call:
+
+```
+tx-charter         base64url(canonical JSON of the Charter envelope)
+tx-charter-holder  base64url(Ed25519 signature by the DELEGATEE)
+```
+
+Both are `tx-` prefixed, so AIM's `buildSignedHeaders` picks them up
+**automatically** — the Charter is committed to by the caller's own Protocol V2
+signature and cannot be swapped in flight. **No change to the HyperCycle
+protocol is required.**
+
+The holder attestation signs a *context* string (method, uri path, body hash,
+nonce, charter id) rather than the signed-header set, which keeps it
+non-circular.
+
+### The claim set
+
+Field names follow `draft-nelson-agent-delegation-receipts`, so a Charter is a
+privacy-preserving profile of that draft rather than a competing spec.
+
+```jsonc
+{
+  "version": "charter/1",
+  "delegationId": "uuid",
+  "issuedAt": 1767000000,
+  "expiresAt": 1767600000,
+  "principal": { "did": "did:key:z..." },
+  "delegatee": { "did": "did:key:z..." },
+  "issuer":    { "did": "did:key:z..." },
+  "scope": ["hypercycle://*/aim/*/mail/**"],
+  "boundaries": {
+    "maxSpend": { "amount": 5000, "currency": "USDC" },
+    "maxCalls": 10,
+    "allowedMethods": ["POST"]
+  },
+  "scopeSchema": null,
+  "toolSchemaHash": null,
+  "instructionsHash": "sha256:...",     // instructions never in the envelope
+  "parentDelegationId": null,            // delegation chains
+  "authorityStateCommitment": null,      // Phase 1: revocation registry
+  "metadata": null
+}
+```
+
+### Scope grammar
+
+```
+<scheme>://<authority><path>[#<fragment>][#<METHOD>]
+
+*    one path segment
+**   zero or more path segments (last segment only)
+```
+
+```
+hypercycle://*/aim/*/mail/**     every mail endpoint on any node
+mcp://tool/payments#transfer     one MCP tool
+mcp://tool/*#POST                any tool, POST only
+```
+
+---
+
+## Security properties
+
+Verified by the test suite (53 tests, all passing):
+
+| Property | Enforced by |
+|---|---|
+| A tampered charter is rejected | issuer signature over canonical claims |
+| A forged issuer is rejected | `kid` must match the signing key |
+| An expired charter is rejected | `expiresAt` (+ 30s skew allowance) |
+| A revoked charter is rejected | signed revocation set |
+| A **stranger cannot revoke** anyone's charter | revocation authority check |
+| A revocation for the wrong charter is rejected | `delegationId` match |
+| Out-of-scope calls are rejected | scope matcher at the node |
+| A disallowed method is rejected | method constraint |
+| A call above `maxSpend` is rejected | boundary check |
+| **Cumulative** spend is capped | node-side budget ledger |
+| The call count is capped | node-side budget ledger |
+| A delegated charter cannot widen scope | attenuation enforced **at issuance** |
+| A delegated charter cannot raise the spend cap | attenuation at issuance |
+| A delegated charter cannot outlive its parent | expiry at issuance |
+| A chain not issued by the parent's delegatee is rejected | chain validation |
+| A chain with no parent resolver is rejected, not silently trusted | `chain_unverifiable` |
+| **Another agent cannot reuse the Charter** | holder attestation over the request context |
+| The Charter cannot be swapped in flight | Protocol V2 signature covers `tx-charter` |
+
+---
+
+## What Phase 0 deliberately does NOT do
+
+Being explicit about the boundary, because the claims above are strong:
+
+- **The principal is visible.** The envelope names the principal. Phase 1
+  (Midnight) is what hides it behind a selective-disclosure proof.
+- **The whole scope is visible.** A presentation that discloses only the
+  matched scope entry needs a ZK membership proof — that is Phase 1.
+- **Revocation needs a registry.** Phase 0 revocations are signed records
+  distributed out of band; the `authorityStateCommitment` field is the hook
+  for Midnight's `assertValidRegistryBoundStatusBinding`.
+- **The budget ledger is in-memory.** A real node persists it. The accounting
+  semantics are identical.
+- **No Compact contract.** Native `compactc` has no Windows build (Darwin and
+  Linux-musl only), so custom Compact contracts must be authored in Linux CI.
+  Phase 1's credential work belongs there.
+
+---
+
+## Layout
+
+```
+src/
+  charter.js          issue, verify, revoke, delegate, scope check
+  scope.js            scope pattern parsing and matching
+  canonical.js        RFC 8785 canonical JSON
+  keys.js             Ed25519 sign/verify
+  did.js              did:key encoding
+  base58.js           base58btc
+  hypercycle/
+    transport.js      charter headers, holder attestation, scope URIs
+    protocol.js       AIM Protocol V2 message construction
+    guard.js          node-side enforcement + budget ledger
+    client.js         Charter-aware AIM client
+    secp256k1.js      EIP-191 (vendored from HyperMail)
+    keccak.js         Keccak-256 (vendored from HyperMail)
+bin/charter.js        CLI: issue | verify | scope | revoke | demo
+examples/demo.js      the full story, end to end
+test/                 53 tests
+```
+
+---
+
+## Licence
+
+MIT.
