@@ -57,8 +57,8 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Packaging | `npm pack` → clean-project install → import → CLI | **Pass** |
 | Mosaic install | add-on registered (backup written); MCP registered as 17th plugin | **Pass**, 16 pre-existing plugins preserved |
 | Mosaic restart | app closed over CDP and relaunched with its original flags; add-on registry re-read from disk | **Pass** — add-on and MCP both live after restart |
-| Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks |
-| CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green |
+| Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks, 8 topics |
+| CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green in runs `49416229431` and `49421162397`; the macOS jobs are **intermittently cancelled** by the runner in other runs (not test failures) — see §10 |
 
 **Defects found and fixed during this audit: 8.** All are listed in §5 with root cause and regression coverage. Three of them were found *by this audit*, not by the existing test suite — which is itself a finding (§7).
 
@@ -422,7 +422,7 @@ The dashboard is also reachable directly at `http://127.0.0.1:4520/` — same or
 - **The add-on now mounts inside the live Mosaic app**, and this was verified end-to-end rather than assumed (§4.1): registered → tab → activated → webview mounted → renderer executing with live service data → MCP server serving tools. The one caveat: the app's registry is in memory, so a fresh `npm run addon:install` requires the app to be restarted before the add-on appears. `addon/vault/restart-mosaic.mjs` does that cleanly.
 - **npm publication has not happened.** No publishing identity was established; the package is installable from a tarball and the repository is public, but `@mosaic/charter` is not on the registry.
 - **Compact and proof generation are out of scope for Phase 0** and remain unverified locally by design.
-- **One CI run is not fully green, and it is not a code failure.** Run `49411437355` reports a failure, but the failing job is `node 22 on macos-latest` with conclusion `cancelled` — a runner cancellation, not a test failure. The next run `49416229431` passed all eight jobs including the same macOS job.
+- **The macOS CI jobs are intermittently cancelled by the runner, and that is not a test failure.** Runs `49416229431` and `49421162397` each passed all eight jobs, including both macOS jobs. Run `49416919023` reports a failure whose two failing jobs are `node 20 on macos-latest` and `node 22 on macos-latest`, both with conclusion `cancelled` — a runner cancellation, not a red test. Every non-macOS job in that run succeeded, including the `service and MCP conformance` job, so nothing the macOS jobs depend on failed. The same macOS cancellation appeared in `49411437355`. **This is recorded rather than smoothed over:** a run whose conclusion is `failure` is a failure until a later run shows the same jobs passing, and the evidence for "not a code problem" is the *other* runs, not the cancelled ones.
 
 ---
 
