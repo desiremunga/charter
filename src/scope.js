@@ -144,7 +144,11 @@ export function matchesUri(pattern, resourceUri, method = null) {
     if (resourceFragment.toLowerCase() !== pattern.fragment.toLowerCase()) return false;
   }
 
-  if (pattern.methods.length > 0 && method) {
+  // A method constraint must FAIL CLOSED. If the pattern pins a method and
+  // the call supplies none, the call cannot be shown to be permitted, so it
+  // is refused — never admitted because the method was missing.
+  if (pattern.methods.length > 0) {
+    if (!method) return false;
     const m = METHOD_ALIASES[String(method).toUpperCase()];
     if (!m || !pattern.methods.includes(m)) return false;
   }

@@ -158,3 +158,95 @@ test('a chain with no resolver is rejected rather than silently trusted', () => 
 
   assert.throws(() => verifyCharter(sub), (e) => e.code === 'chain_unverifiable');
 });
+
+test('a three-level chain is verified all the way up', () => {
+  const { principal, agent, charter } = root();
+  const sub2 = generateKeyPair();
+
+  const mid = issueCharter({
+    issuerPrivateKey: agent.privateKey,
+    issuerDid: agent.did,
+    principalDid: principal.did,
+    delegateeDid: sub2.did,
+    scope: ['hypercycle://*/aim/*/mail/**'],
+    boundaries: { maxSpend: { amount: 500, currency: 'USDC' } },
+    ttlSeconds: 900,
+    parent: charter,
+  });
+
+  const leaf = issueCharter({
+    issuerPrivateKey: sub2.privateKey,
+    issuerDid: sub2.did,
+    principalDid: principal.did,
+    delegateeDid: generateKeyPair().did,
+    scope: ['hypercycle://*/aim/*/mail/**'],
+    boundaries: { maxSpend: { amount: 100, currency: 'USDC' } },
+    ttlSeconds: 600,
+    parent: mid,
+  });
+
+  const byId = new Map([
+    [charter.claims.delegationId, charter],
+    [mid.claims.delegationId, mid],
+  ]);
+  const res = verifyCharter(leaf, { resolveParent: (id) => byId.get(id) ?? null });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.chain.length, 3);
+  assert.deepEqual(res.chain, [
+    charter.claims.delegationId,
+    mid.claims.delegationId,
+    leaf.claims.delegationId,
+  ]);
+});
+
+test('a broken grandparent link fails the whole chain', () => {
+  const { principal, agent, charter } = root();
+  const sub2 = generateKeyPair();
+
+  const mid = issueCharter({
+    issuerPrivateKey: agent.privateKey,
+    issuerDid: agent.did,
+    principalDid: principal.did,
+    delegateeDid: sub2.did,
+    scope: ['hypercycle://*/aim/*/mail/**'],
+    ttlSeconds: 900,
+    parent: charter,
+  });
+
+  const leaf = issueCharter({
+    issuerPrivateKey: sub2.privateKey,
+    issuerDid: sub2.did,
+    principalDid: principal.did,
+    delegateeDid: generateKeyPair().did,
+    scope: ['hypercycle://*/aim/*/mail/**'],
+    ttlSeconds: 600,
+    parent: mid,
+  });
+
+  // The resolver can find the immediate parent but not the root.
+  const byId = new Map([[mid.claims.delegationId, mid]]);
+  assert.throws(
+    () => verifyCharter(leaf, { resolveParent: (id) => byId.get(id) ?? null }),
+    (e) => e.code === 'chain_broken',
+  );
+});
+
+test('a cyclic parent resolver is stopped rather than recursing forever', () => {
+  const { principal, agent, charter } = root();
+  const sub = issueCharter({
+    issuerPrivateKey: agent.privateKey,
+    issuerDid: agent.did,
+    principalDid: principal.did,
+    delegateeDid: generateKeyPair().did,
+    scope: ['hypercycle://*/aim/*/mail/**'],
+    ttlSeconds: 600,
+    parent: charter,
+  });
+
+  // A resolver that always returns the same charter creates a cycle.
+  assert.throws(
+    () => verifyCharter(sub, { resolveParent: () => sub }),
+    (e) => e.code === 'chain_too_deep' || e.code === 'chain_invalid',
+  );
+});

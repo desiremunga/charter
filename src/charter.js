@@ -24,7 +24,7 @@
 import crypto from 'node:crypto';
 import { canonicalBytes, canonicalJson } from './canonical.js';
 import { didFromEd25519PublicKey, ed25519PublicKeyFromDid } from './did.js';
-import { generateKeyPair, sign, verify } from './keys.js';
+import { generateKeyPair, sign, verify, didFromPrivateKey } from './keys.js';
 import { attenuateScope, findMatchingScope, parseScopePattern } from './scope.js';
 
 export const CHARTER_VERSION = 'charter/1';
@@ -288,7 +288,11 @@ export function verifyCharter(charter, opts = {}) {
     clockSkewSeconds = 30,
     revoked = null,
     resolveParent = null,
+    depth = 0,
   } = opts;
+
+  // A resolver that returns a cycle would otherwise recurse forever.
+  if (depth > 32) throw new CharterError('chain_too_deep', 'the delegation chain exceeds 32 links');
 
   const sig = verifySignature(charter);
   const claims = charter.claims;
@@ -329,7 +333,10 @@ export function verifyCharter(charter, opts = {}) {
     if (!parent) {
       throw new CharterError('chain_broken', 'parent charter not found', { parentDelegationId: claims.parentDelegationId });
     }
-    verifyCharter(parent, { ...opts, resolveParent: null }); // parent must itself be valid
+    // The parent must itself be valid — including its own chain. Passing
+    // resolveParent through means a three-level chain is verified all the
+    // way up, not just one link.
+    const parentResult = verifyCharter(parent, { ...opts, depth: depth + 1 });
     const parentClaims = parent.claims;
     if (parentClaims.delegatee.did !== claims.issuer.did) {
       throw new CharterError(
@@ -356,15 +363,11 @@ export function verifyCharter(charter, opts = {}) {
     if (claims.expiresAt > parentClaims.expiresAt) {
       throw new CharterError('expiry_escalation', 'delegated charter outlives its parent');
     }
-    chain.unshift(...verifyChainIds(parent));
+    // Oldest ancestor first.
+    chain.unshift(...parentResult.chain);
   }
 
   return { ok: true, claims, delegationId: claims.delegationId, chain, issuerDid: sig.issuerDid };
-}
-
-function verifyChainIds(charter) {
-  if (!charter.claims.parentDelegationId) return [charter.claims.delegationId];
-  return [charter.claims.delegationId];
 }
 
 /**
@@ -389,7 +392,14 @@ export function checkScope(charter, call) {
   }
 
   const boundaries = claims.boundaries ?? {};
-  if (boundaries.allowedMethods?.length && method) {
+  if (boundaries.allowedMethods?.length) {
+    // Fail closed: a method allow-list that cannot be checked against the
+    // call's method is not satisfied.
+    if (!method) {
+      throw new CharterError('method_violation', 'the charter restricts the method but the call supplied none', {
+        allowedMethods: boundaries.allowedMethods,
+      });
+    }
     const m = String(method).toUpperCase();
     if (!boundaries.allowedMethods.includes(m)) {
       throw new CharterError('method_violation', 'the method is not permitted by the charter', { method, allowedMethods: boundaries.allowedMethods });
@@ -420,7 +430,9 @@ export function checkScope(charter, call) {
  */
 export function revokeCharter(charter, issuerPrivateKey, issuerDid = null, reason = 'revoked', now = Math.floor(Date.now() / 1000)) {
   if (!charter?.claims?.delegationId) throw new CharterError('malformed', 'charter must carry a delegationId');
-  const kid = issuerDid ?? charter.signature.kid;
+  // The kid MUST be the did:key of the key that actually signed, otherwise
+  // the record is unverifiable (or, worse, verifiable against the wrong key).
+  const kid = issuerDid ?? didFromPrivateKey(issuerPrivateKey);
   const record = {
     version: 'charter-revocation/1',
     delegationId: charter.claims.delegationId,

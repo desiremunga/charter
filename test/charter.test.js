@@ -84,6 +84,26 @@ test('a revocation from a stranger is rejected even with a valid signature', () 
   );
 });
 
+test('a revocation derives its kid from the signing key when none is given', () => {
+  const { charter, principal } = setup();
+  const revocation = revokeCharter(charter, principal.privateKey);
+  assert.equal(revocation.signature.kid, principal.did);
+  assert.equal(revocation.record.issuer.did, principal.did);
+  const set = applyRevocation(revocation, new Map(), charter);
+  assert.equal(set.has(charter.claims.delegationId), true);
+});
+
+test('a revocation whose kid does not match its signing key is rejected', () => {
+  const { charter, principal } = setup();
+  const other = generateKeyPair();
+  // Sign with the principal's key but claim a different kid.
+  const revocation = revokeCharter(charter, principal.privateKey, other.did);
+  assert.throws(
+    () => applyRevocation(revocation, new Map(), charter),
+    (e) => e.code === 'bad_signature' || e.code === 'unauthorised_revocation',
+  );
+});
+
 test('the delegatee may revoke its own charter', () => {
   const { charter, agent } = setup();
   const revocation = revokeCharter(charter, agent.privateKey, agent.did, 'agent stood down');
@@ -120,6 +140,22 @@ test('a disallowed method is rejected even when the URI matches', () => {
   assert.throws(
     () => checkScope(charter, { resourceUri: 'hypercycle://node-eu-1/aim/0/mail/envelope', method: 'POST' }),
     (e) => e.code === 'method_violation' || e.code === 'scope_violation',
+  );
+});
+
+test('a method-restricted scope fails closed when the call supplies no method', () => {
+  const { charter } = setup({ scope: ['hypercycle://*/aim/*/mail/**#POST'] });
+  assert.throws(
+    () => checkScope(charter, { resourceUri: 'hypercycle://node-eu-1/aim/0/mail/envelope' }),
+    (e) => e.code === 'method_violation' || e.code === 'scope_violation',
+  );
+});
+
+test('an allowedMethods boundary fails closed when the call supplies no method', () => {
+  const { charter } = setup({ boundaries: { allowedMethods: ['POST'] } });
+  assert.throws(
+    () => checkScope(charter, { resourceUri: 'hypercycle://node-eu-1/aim/0/mail/envelope' }),
+    (e) => e.code === 'method_violation',
   );
 });
 

@@ -9,9 +9,9 @@
  *   - delegatee  : the agent authorised to act
  *   - holder     : the agent presenting the Charter at call time
  *
- * The holder key is bound to the Charter via `holderKey`, so a Charter cannot
- * be lifted from one agent and replayed by another without breaking the
- * binding (see charter.js -> verifyBinding).
+ * The holder key is bound to the Charter through the `tx-charter-holder`
+ * attestation, so a Charter cannot be lifted from one agent and replayed by
+ * another without breaking the binding (see hypercycle/transport.js).
  */
 
 import crypto from 'node:crypto';
@@ -91,4 +91,25 @@ export function publicKeyFromDid(did) {
   const raw = ed25519PublicKeyFromDid(did);
   if (!raw) throw new Error(`not a verifiable Ed25519 did:key: ${did}`);
   return raw;
+}
+
+/**
+ * Derive the did:key for a raw 32-byte Ed25519 seed.
+ * The public key is recovered from the seed by signing and reading back the
+ * verifier — Node exposes no seed -> public-key export for raw Ed25519.
+ *
+ * @param {Buffer} privateKey 32-byte seed
+ * @returns {string} did:key
+ */
+export function didFromPrivateKey(privateKey) {
+  const seed = Buffer.from(privateKey);
+  if (seed.length !== 32) throw new Error(`ed25519 seed must be 32 bytes, got ${seed.length}`);
+  // Derive the public key object from the private one, then export SPKI.
+  const priv = crypto.createPrivateKey({
+    key: pkcs8FromRaw(seed),
+    format: 'der',
+    type: 'pkcs8',
+  });
+  const spki = crypto.createPublicKey(priv).export({ type: 'spki', format: 'der' });
+  return didFromEd25519PublicKey(spki.subarray(-32));
 }
