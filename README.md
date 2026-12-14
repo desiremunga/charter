@@ -79,11 +79,15 @@ Attestor is execution evidence. Charter is authority evidence.
 
 ```bash
 cd charter
-npm test          # 53 tests
+npm test          # 60 tests
 node examples/demo.js
 ```
 
 No dependencies. Node >= 20. Windows, Linux, macOS.
+
+> `npm test` runs `test/run.js`, which discovers the test files and runs each
+> one with an explicit path. `node --test "test/*.test.js"` only works from
+> Node 21 onwards, so it is not used.
 
 ---
 
@@ -229,7 +233,7 @@ mcp://tool/*#POST                any tool, POST only
 
 ## Security properties
 
-Verified by the test suite (53 tests, all passing):
+Verified by the test suite (60 tests, all passing):
 
 | Property | Enforced by |
 |---|---|
@@ -241,6 +245,7 @@ Verified by the test suite (53 tests, all passing):
 | A revocation for the wrong charter is rejected | `delegationId` match |
 | Out-of-scope calls are rejected | scope matcher at the node |
 | A disallowed method is rejected | method constraint |
+| **A method-restricted scope fails closed** when the call supplies no method | method constraint |
 | A call above `maxSpend` is rejected | boundary check |
 | **Cumulative** spend is capped | node-side budget ledger |
 | The call count is capped | node-side budget ledger |
@@ -248,9 +253,13 @@ Verified by the test suite (53 tests, all passing):
 | A delegated charter cannot raise the spend cap | attenuation at issuance |
 | A delegated charter cannot outlive its parent | expiry at issuance |
 | A chain not issued by the parent's delegatee is rejected | chain validation |
+| **A three-level chain is verified all the way up** | recursive chain verification |
+| A broken grandparent link fails the whole chain | recursive chain verification |
+| A cyclic parent resolver is stopped, not followed forever | chain depth limit |
 | A chain with no parent resolver is rejected, not silently trusted | `chain_unverifiable` |
 | **Another agent cannot reuse the Charter** | holder attestation over the request context |
 | The Charter cannot be swapped in flight | Protocol V2 signature covers `tx-charter` |
+| A revocation's `kid` always names its actual signing key | kid derived from the key |
 
 ---
 
@@ -292,7 +301,7 @@ src/
     keccak.js         Keccak-256 (vendored from HyperMail)
 bin/charter.js        CLI: issue | verify | scope | revoke | demo
 examples/demo.js      the full story, end to end
-test/                 53 tests
+test/                 60 tests, run via test/run.js
 ```
 
 ---

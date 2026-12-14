@@ -53,6 +53,36 @@ the issuer, the principal or the delegatee, and that the revocation targets
 that exact `delegationId`. Tests cover the stranger case and the
 mismatched-target case.
 
+The revocation's `kid` is **derived from the signing key**, not copied from
+the charter. Copying it produced a record that was either unverifiable or
+verifiable against the wrong key — and a caller could pass a mismatched
+`issuerDid` to make a signature look like it came from someone else.
+
+## Fail closed on every permission you cannot check
+
+Two of the first-draft bugs were the same shape: a permission was **not
+checked** and the call was **admitted**.
+
+- A scope pattern that pins a method (`...#POST`) matched a call that
+  supplied **no** method, because the method check was guarded by `&& method`.
+- An `allowedMethods` boundary behaved the same way.
+
+Both now fail closed: a permission that cannot be checked is not satisfied.
+The general rule — *absence is not permission* — is the same one that makes
+`Number('') === 0` dangerous in a spend cap.
+
+## The chain must be walked, not sampled
+
+`verifyCharter` originally verified the **immediate** parent only, and built
+the chain id list from a helper that returned one id. A three-level chain
+reported two ids, and a broken **grandparent** link was never checked — the
+chain verified as sound while its root was missing.
+
+It now recurses through `resolveParent`, reports the full chain oldest
+first, and stops a resolver that returns a cycle with `chain_too_deep`. The
+depth limit matters: `resolveParent` is caller-supplied, so a resolver that
+returns the same charter forever is a real input, not a theoretical one.
+
 ## Why attenuation is enforced at issuance
 
 A delegated charter is issued by a delegatee, who is itself an untrusted
