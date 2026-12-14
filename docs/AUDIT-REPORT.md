@@ -58,7 +58,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Mosaic install | add-on registered (backup written); MCP registered as 17th plugin | **Pass**, 16 pre-existing plugins preserved |
 | Mosaic restart | app closed over CDP and relaunched with its original flags; add-on registry re-read from disk | **Pass** — add-on and MCP both live after restart |
 | Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks, 8 topics |
-| CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green in runs `49416229431` and `49421162397`; the macOS jobs are **intermittently cancelled** by the runner in other runs (not test failures) — see §10 |
+| CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green in runs `49416229431`, `49421162397` and `49421421716`; the macOS jobs are **intermittently cancelled** by the runner in other runs (not test failures) — see §10 |
 
 **Defects found and fixed during this audit: 8.** All are listed in §5 with root cause and regression coverage. Three of them were found *by this audit*, not by the existing test suite — which is itself a finding (§7).
 
