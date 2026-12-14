@@ -16,6 +16,7 @@
 
 import { issueCharter, revokeCharter, applyRevocation, verifyCharter } from '../src/charter.js';
 import { generateKeyPair } from '../src/keys.js';
+import { pathToFileURL } from 'node:url';
 import { CharterClient } from '../src/hypercycle/client.js';
 import { signMessage } from '../src/hypercycle/secp256k1.js';
 import { createMockCharterNode } from '../test/helpers/mock-charter-node.js';
@@ -197,7 +198,7 @@ export async function runDemo() {
   line('\nDone.');
 }
 
-if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('demo.js')) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   runDemo().catch((err) => {
     process.stderr.write(`demo failed: ${err.stack}\n`);
     process.exit(1);

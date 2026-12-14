@@ -23,7 +23,7 @@
     "docs/DESIGN.md"
   ],
   "scripts": {
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node test/run.js",
     "demo": "node examples/demo.js"
   },
   "keywords": [

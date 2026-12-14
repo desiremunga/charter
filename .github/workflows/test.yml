@@ -33,17 +33,38 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm pack --dry-run
+      - name: Pack the tarball
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pack
+          npm pack --pack-destination /tmp/pack
+          # The scoped name produces mosaic-charter-<version>.tgz, so the
+          # filename is discovered rather than guessed.
+          ls -l /tmp/pack/*.tgz
       - name: Install the tarball into a clean project and import it
         run: |
-          npm pack
+          set -euo pipefail
           mkdir -p /tmp/consumer && cd /tmp/consumer
           npm init -y >/dev/null
-          npm install "$GITHUB_WORKSPACE"/charter-*.tgz
+          TARBALL=$(ls /tmp/pack/*.tgz | head -1)
+          npm install "$TARBALL"
           node --input-type=module -e "
-            import { issueCharter, verifyCharter } from '@mosaic/charter';
-            import { createCharterGuard } from '@mosaic/charter/hypercycle';
-            if (typeof issueCharter !== 'function') throw new Error('root export broken');
+            import { issueCharter, verifyCharter, generateKeyPair } from '@mosaic/charter';
+            import { createCharterGuard, createCharterClient } from '@mosaic/charter/hypercycle';
+            const p = generateKeyPair(); const a = generateKeyPair();
+            const c = issueCharter({
+              issuerPrivateKey: p.privateKey, issuerDid: p.did, principalDid: p.did,
+              delegateeDid: a.did, scope: ['hypercycle://*/aim/*/mail/**'], ttlSeconds: 600,
+            });
+            const v = verifyCharter(c);
+            if (!v.delegationId) throw new Error('verify did not return a delegation id');
             if (typeof createCharterGuard !== 'function') throw new Error('hypercycle export broken');
-            console.log('consumer import ok');
+            if (typeof createCharterClient !== 'function') throw new Error('hypercycle client export broken');
+            console.log('consumer import ok:', v.delegationId);
           "
+      - name: Run the installed CLI
+        run: |
+          set -euo pipefail
+          cd /tmp/consumer
+          npx charter --help >/dev/null
+          echo "cli ok"
