@@ -34,7 +34,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const APPDATA = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
@@ -53,7 +53,7 @@ const BOX_DESCRIPTION =
   'AUTHORISATION half of the story: Attestor proves what happened, Charter proves what was allowed. ' +
   'Local-only: loopback API on 4520, MCP server "charter", a Mosaic add-on tab, and a hash-style ' +
   'append-only audit trail. Not zero-knowledge yet - Phase 0 is a signed, verifiable, enforced core, ' +
-  'with the Midnight binding reserved for later. 7 topics in total. Public operational knowledge only - ' +
+  'with the Midnight binding reserved for later. 8 topics in total. Public operational knowledge only - ' +
   'no keys, no credentials, no charter signatures.';
 const API_BASE = process.env.CHARTER_API || 'http://127.0.0.1:4520';
 const MCP_SERVER = path.join(ROOT, 'addon', 'mcp', 'server.js');
@@ -132,7 +132,10 @@ async function probeService() {
 // The content. One labelled entry per topic.
 // ---------------------------------------------------------------------------
 
-const ENTRIES = [
+// The canonical topic list. The verifier imports this so the two files can
+// never drift: a hardcoded count here went stale the moment a topic was
+// added, and the check failed for the wrong reason.
+export const ENTRIES = [
   {
     label: 'What Charter is',
     content: [
@@ -283,6 +286,11 @@ const ENTRIES = [
       'minted, because onward delegation requires signing as the holder. It binds loopback only and',
       'the key files carry owner-only permissions. It must NOT be exposed off-loopback without',
       'authentication.',
+      '',
+      'AUDITED. Every invariant above is enforced in code and covered by a test. The full audit found',
+      'and fixed 8 defects, three of which would have shipped with a green unit suite: a persisted',
+      'issuer key reloaded as a string rather than bytes, delegated children signed by the wrong',
+      'party, and delegated charters with no valid revoker. The audit report is docs/AUDIT-REPORT.md.',
     ].join('\n'),
   },
   {
@@ -297,6 +305,20 @@ const ENTRIES = [
       '  npm run test:mcp      the MCP conformance suite (needs the service running)',
       '  npm run addon:install register the Mosaic add-on (backs up addon-state.json)',
       '  npm run mcp:setup     register the MCP plugin (backs up mcp-plugins.json)',
+      '  npm run vault:seed    write the Charter knowledge box into the Mosaic Vault',
+      '  npm run vault:verify  prove the agent can read that box, with a negative control',
+      '',
+      'VERIFICATION AGAINST THE LIVE MOSAIC APP (the app must run with --remote-debugging-port=9333):',
+      '  npm run mosaic:restart   clean restart, so the app re-reads its add-on registry',
+      '  npm run mosaic:verify    registered -> tabbed -> activated -> mounted',
+      '  npm run mosaic:artwork   prove the generated artwork loads and paints in the webview',
+      '  node addon/vault/select-charter-tab.mjs      mount the tab and prove the renderer ran',
+      '  node addon/vault/verify-mcp-and-shot.mjs     prove the MCP server reconnected',
+      '',
+      'IMPORTANT: MOSAIC KEEPS ITS ADD-ON REGISTRY IN MEMORY. Writing addon-state.json puts the',
+      'add-on on DISK, not on SCREEN. The app must be restarted before a freshly installed add-on',
+      'appears, and installDev is refused in a packaged build, so there is no in-session route.',
+      'This was audit finding D8.',
       '',
       'THE SERVICE RUNS AS A BACKGROUND PROCESS. Do not start a SECOND instance against the same',
       'port and the same data directory - the port is already taken and the second process will',
@@ -310,6 +332,36 @@ const ENTRIES = [
       'properties, the defects found and fixed, the risk register and the honest limitations.',
       '',
       '__VERIFY_COUNTS__',
+    ].join('\n'),
+  },
+  {
+    label: 'The Mosaic operator dashboard',
+    content: [
+      'Charter ships as a TAB in the Mosaic app, and the same renderer is served at',
+      'http://127.0.0.1:4520/ for use without the desktop app.',
+      '',
+      'SIX TABS:',
+      '  Overview  the ledger - six live counters (total, active, expired, revoked, delegated,',
+      '            revocation records) over a generated aurora hero.',
+      '  Issue    mint a charter: delegatee, scope patterns, expiry, spend and call caps. A',
+      '            delegatee can be minted for you, and its key must be handed over.',
+      '  Verify   paste or pick a charter and see exactly why it passes or fails - which rule,',
+      '            and which claim.',
+      '  Simulate run a proposed call against a charter and see the authorisation or the exact',
+      '            refusal, without sending anything. Scope violations, budget exhaustion, expiry and',
+      '            revocation are all shown.',
+      '  Chain    the delegation tree, oldest-first, with the attenuations between levels.',
+      '  Audit    the append-only audit trail.',
+      '',
+      'REVOCATION IS IN THE UI. Every live row in the ledger and every node in the chain carries a',
+      'Revoke button. It opens a confirmation dialog naming the target charter, requires a reason,',
+      'and states that the revocation is signed by the issuer key and recorded in the audit trail.',
+      'The reason lands in BOTH the revocation record and the audit trail. Cancelling revokes',
+      'nothing - do not treat a closed dialog as a revocation.',
+      '',
+      'THE DASHBOARD HOLDS NO AUTHORITY. It cannot sign, issue or verify on its own; every mutation',
+      'goes through the one policy engine in the service. Closing the browser tab does not revoke',
+      'anything.',
     ].join('\n'),
   },
   {
@@ -751,7 +803,19 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(`[charter-vault] ${err && err.message ? err.message : err}`);
-  process.exitCode = 1;
-});
+// Only seed when run directly. The verifier imports ENTRIES from this file,
+// and an unguarded main() would re-seed the Vault on every import.
+const IS_MAIN = (() => {
+  try {
+    return process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+  } catch {
+    return false;
+  }
+})();
+
+if (IS_MAIN) {
+  main().catch((err) => {
+    console.error(`[charter-vault] ${err && err.message ? err.message : err}`);
+    process.exitCode = 1;
+  });
+}

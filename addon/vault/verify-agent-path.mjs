@@ -30,6 +30,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// The canonical topic list, from the seeder itself. A hardcoded count here
+// goes stale the moment a topic is added and the check then fails for the
+// wrong reason - which is exactly what happened.
+import { ENTRIES as SEED_ENTRIES } from './seed-vault.mjs';
+
+const EXPECTED_TOPICS = SEED_ENTRIES.map((e) => e.label);
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const APPDATA = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
@@ -232,8 +238,15 @@ async function main() {
 
   checks.push({
     check: 'the positive control returned every topic',
-    verdict: out.positive && out.positive.entryCount === 7 ? 'PASS' : 'FAIL',
-    detail: out.positive ? `${out.positive.entryCount} entries, labels: ${out.positive.labels.join(' | ')}` : 'n/a',
+    verdict:
+      out.positive &&
+      out.positive.entryCount === EXPECTED_TOPICS.length &&
+      EXPECTED_TOPICS.every((label) => out.positive.labels.includes(label))
+        ? 'PASS'
+        : 'FAIL',
+    detail: out.positive
+      ? `${out.positive.entryCount}/${EXPECTED_TOPICS.length} entries, labels: ${out.positive.labels.join(' | ')}`
+      : 'n/a',
   });
 
   checks.push({

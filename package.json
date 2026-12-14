@@ -23,6 +23,7 @@
     "addon/mosaic-addon/",
     "addon/mcp/",
     "addon/scripts/",
+    "addon/vault/",
     "scripts/",
     "README.md",
     "docs/DESIGN.md",
@@ -37,6 +38,11 @@
     "test:mcp": "node addon/mcp/test.mjs",
     "addon:install": "node addon/scripts/install-addon.js",
     "mcp:setup": "node addon/mcp/setup.js",
+    "vault:seed": "node addon/vault/seed-vault.mjs",
+    "vault:verify": "node addon/vault/verify-agent-path.mjs",
+    "mosaic:restart": "node addon/vault/restart-mosaic.mjs",
+    "mosaic:verify": "node addon/vault/verify-addon-mount.mjs",
+    "mosaic:artwork": "node addon/vault/verify-artwork.mjs",
     "backgrounds": "python scripts/make-backgrounds.py"
   },
   "keywords": [

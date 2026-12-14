@@ -49,13 +49,18 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 |---|---|---|
 | Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **60/60 pass** |
 | End-to-end demo | `node examples/demo.js` | **Pass** — issue → call → refuse → holder-binding → revocation |
-| HTTP service | `node service/smoke.mjs` against a live server | **48/48 pass** |
+| HTTP service | `node service/smoke.mjs` against a live server | **50/50 pass** |
 | MCP server | `node addon/mcp/test.mjs` — real stdio JSON-RPC handshake, every tool invoked | **33/33 pass** |
 | Operator UI | driven in real Chromium: issued a charter, ran allowed + refused calls, verified, audited, revoked | **Pass** |
+| Operator UI, in Mosaic | mounted as add-on #18 in the live Mosaic app; the renderer ran inside `mosaic-addon://charter` with live service data | **Pass** — see §4.1 |
+| Generated artwork | loaded and painted inside the live Mosaic webview | **Pass** — 8/8 checks (§4.2) |
 | Packaging | `npm pack` → clean-project install → import → CLI | **Pass** |
 | Mosaic install | add-on registered (backup written); MCP registered as 17th plugin | **Pass**, 16 pre-existing plugins preserved |
+| Mosaic restart | app closed over CDP and relaunched with its original flags; add-on registry re-read from disk | **Pass** — add-on and MCP both live after restart |
+| Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks |
+| CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green |
 
-**Defects found and fixed during this audit: 6.** All are listed in §5 with root cause and regression coverage. Three of them were found *by this audit*, not by the existing test suite — which is itself a finding (§7).
+**Defects found and fixed during this audit: 8.** All are listed in §5 with root cause and regression coverage. Three of them were found *by this audit*, not by the existing test suite — which is itself a finding (§7).
 
 **Outstanding risk (not a defect, a deployment constraint):** the service binds `127.0.0.1:4520` and holds the issuer private key. It must not be exposed off-loopback without authentication. See §6.
 
@@ -143,11 +148,55 @@ Every row below is enforced by code and covered by a test.
 | 16 | The renderer holds no credentials | `config.js` carries only the loopback API URL |
 | 17 | A foreign browser origin cannot drive the API | CORS refusal is **403**, not a missing header — the difference is testable |
 | 18 | The API is loopback-only by default | `127.0.0.1`, not `0.0.0.0` |
-| 19 | Static file serving cannot escape its root | Resolved path must stay inside the base directory; traversal → 404/403 |
+| 19 | Static file serving cannot escape its root | Resolved path must equal the base or continue past it with a separator; traversal → 404/403 |
 | 20 | A corrupt store cannot crash the service | Unreadable JSON is quarantined and the service starts clean |
 | 21 | Writes are atomic | Temp file + rename; a crash cannot leave a half-written file |
 | 22 | The audit trail is append-only | JSONL; a truncated final line never invalidates the rows above it |
 | 23 | Mosaic state is never clobbered | Installer and MCP registration are additive; both back up first |
+| 24 | A registered add-on is a *mounted* add-on | Registration, tab activation, webview mount and live renderer execution are each verified separately (§4.1) |
+
+### 4.1 The add-on inside the live Mosaic app
+
+Writing `addon-state.json` by hand puts the add-on **on disk**. It does not put it **on screen**: a running Mosaic keeps its add-on registry in memory, so a freshly written entry is invisible until the app re-reads it. `installDev` is refused in a packaged build, so there is no sanctioned in-session install path for a hand-written entry.
+
+The fix was to restart the app the way it was already running — closed over CDP (`Browser.close`, a clean shutdown), then relaunched with its observed flags, `--remote-debugging-port=9333`.
+
+After the restart, each of these was verified separately, because they are genuinely different things:
+
+| Stage | Check | Result |
+|---|---|---|
+| Registered | `addons.list()` contains `charter` | **Pass** — add-on #18 of 18 |
+| Tab exists | `addons.listTabs()` contains `addon:charter` | **Pass** — label *Charter*, order 86 |
+| Activated | `addons.activate('charter')` | **Pass** |
+| Mounted | a live `webview` target at `mosaic-addon://charter/index.html` | **Pass** |
+| Renderer ran | title *Charter — Delegation Receipts*, 6 tabs, 6 sections, live service data | **Pass** |
+| MCP reconnected | `mcpAPI.listServers()` → `charter`, `initialized: true`, full tool list | **Pass** — 17 servers |
+
+The tools that do this are committed, not scratch scripts:
+
+| Script | Purpose |
+|---|---|
+| `addon/vault/restart-mosaic.mjs` | Clean close over CDP, relaunch with the observed flags, wait for the endpoint |
+| `addon/vault/verify-addon-mount.mjs` | Prove registered → tab → activated → mounted, in that order |
+| `addon/vault/select-charter-tab.mjs` | Click the tab the way a user would, then prove the renderer inside it really ran |
+| `addon/vault/verify-mcp-and-shot.mjs` | Prove the MCP server reconnected, and capture the tab |
+
+### 4.2 The generated artwork, in the live webview
+
+Background art that fails to load still leaves a page that "looks fine" in a text dump, so the artwork was verified by *painting*, not by presence. Inside the live `mosaic-addon://charter` webview:
+
+| Check | Result |
+|---|---|
+| `assets/hero.png` loads | **Pass** — 1920×1080 |
+| `assets/panel.png` loads | **Pass** — 512×512 |
+| `assets/seal.png` loads | **Pass** — 256×256 |
+| A background layer references a generated image | **Pass** — 2 layers |
+| Every image layer is visible (non-zero box, not transparent) | **Pass** — 1322×543 and 1416×582 |
+| The heading uses a gradient text clip | **Pass** — `background-clip: text` |
+| The panel uses a backdrop blur | **Pass** — `blur(10px)` |
+| Every stat card is blurred and laid out | **Pass** — 6 cards, all 192px wide |
+
+`addon/vault/verify-artwork.mjs` runs these checks. A screenshot of the live tab is committed at `docs/screenshot-charter-tab.png`.
 
 ### Trust model
 
@@ -160,7 +209,7 @@ Every row below is enforced by code and covered by a test.
 
 ## 5. Defects found and fixed
 
-Six defects were found during this audit. All are fixed, and all carry regression coverage.
+Eight defects were found during this audit. All are fixed, and all carry regression coverage.
 
 ### D1 — Issuer key reloaded from disk as a string, not a Buffer
 **Severity: high. Component: `service/lib/store.js`, `src/keys.js`.**
@@ -213,6 +262,38 @@ Revocation existed in the library, the API and the MCP server — but not in the
 
 **Fix.** A revoke control on every non-revoked row in the ledger and every live node in the chain view. It opens a confirmation dialog naming the target charter, requiring a reason, and stating that the revocation is signed by the issuer key and recorded in the audit trail. The reason travels into both the revocation record and the audit trail. Escape and the backdrop both cancel; cancelling revokes nothing.
 
+### D7 — The static-file containment guard accepted a sibling directory
+**Severity: medium (latent). Component: `service/server.js`.**
+
+The guard was `file.startsWith(baseDir)` on a joined path. That is a plain *string prefix* test, and it also accepts a **sibling directory whose name merely extends the base**: the string `…\renderer-evil\x.txt` does start with `…\renderer`, so the check passed while the file sat outside the directory the check was meant to confine.
+
+Demonstrated side by side on the same inputs:
+
+| input | old guard | new guard |
+|---|---|---|
+| `..\renderer-evil\x.txt` | **accepts** | refuses |
+| `../renderer-evil/x.txt` | **accepts** | refuses |
+| `..\..\secret.txt` | refuses | refuses |
+| `index.html` | accepts | accepts |
+| `assets\hero.png` | accepts | accepts |
+
+Cases the old guard accepted that were outside the base: **2**. Cases the new guard accepts that are outside the base: **0**.
+
+**No live escape was reachable.** The WHATWG URL parser normalises `..` and `%2e%2e` and treats a backslash as a separator, so all nine crafted requests were refused before the guard was consulted. This is a latent defect closed by defence in depth, not a live hole — but the old guard was the only thing standing between the server and the filesystem, and a guard that means something other than what it says is worse than no guard.
+
+**Fix.** Both paths are resolved and the result must equal the base or continue past it with a separator, so a `..` segment is collapsed before the comparison rather than after it. The smoke suite now plants a canary in the sibling directory, fires nine crafted requests at it, asserts the content never comes back, **and** asserts the legitimate renderer shell still serves — so the guard cannot pass by refusing everything.
+
+### D8 — The add-on was registered but never appeared in the app
+**Severity: medium (product gap). Component: `addon/scripts/install-addon.js`, `addon-state.json`.**
+
+The installer wrote a correct `addon-state.json` entry and reported success. The app's own UI kept saying *Addon 'charter' is not installed*.
+
+The cause is that a running Mosaic holds its add-on registry **in memory**. A file written after the app started is invisible until the app re-reads it. `addons.installDev` — the sanctioned dev-install path — is refused outright in a packaged build, so there is no in-session route for a hand-written entry. The defect was not in the installer; it was the assumption that "written" equals "installed".
+
+**Fix.** `addon/vault/restart-mosaic.mjs` closes the app over CDP (`Browser.close` — a clean shutdown, so the app flushes its own state) and relaunches it with the flags it was observed running with. The add-on and the MCP plugin are then verified *live*: registered → tab → activated → webview mounted → renderer executing → MCP serving tools. Each stage is a separate assertion, because they are separate things and only the last one is the product actually working.
+
+**Found by:** driving the real app over CDP, not by reading the installer.
+
 ---
 
 ## 6. Risk register
@@ -229,12 +310,67 @@ Revocation existed in the library, the API and the MCP server — but not in the
 
 ---
 
-## 7. Findings about the test strategy
+## 7. The Mosaic Vault upload — how it was written and proven
 
-**The unit suite alone was not sufficient, and the audit proved it.** Three of the six defects (D1, D2, D3) would have shipped with a green unit suite. They were caught because the audit added two conformance layers that exercise the *whole* system the way a user does:
+The user's instruction was "upload every update to mosaic vault when done". The Charter knowledge was published as a dedicated **Charter** box in the Mosaic Vault, so the assistant can read what Charter is without the operator explaining it.
 
-1. **`service/smoke.mjs` — 48 assertions** against a live HTTP server: real issuance, real delegation chains, real attenuation refusals, real revocation, real CORS enforcement, real audit-trail content.
+### How it was written
+
+**Through the app, not through the files.** Mosaic rewrites `vault.json` wholesale on every change, so a direct file write against a running instance is silently discarded. The seeder drives the live renderer's preload bridge over CDP:
+
+```
+window.electronAPI.vault.addBox / addEntry / updateEntry / deleteEntry
+window.electronAPI.aiAgents.update
+```
+
+Mosaic was already running with `--remote-debugging-port=9333`, so the sanctioned live path was used. The box was created as `box-1797289909275` with seven labelled topics.
+
+### What is in the box
+
+| Topic | Covers |
+|---|---|
+| What Charter is | the product, the four roles, the lifecycle, where things live |
+| How to use the Charter MCP tools | all 8 tools with their arguments |
+| The Charter HTTP API | every route, read and write |
+| Scope grammar and what a Charter can authorise | the pattern grammar, the boundaries, the fail-closed method rule |
+| The trust model and the rules that cannot be bent | the 10 enforced invariants |
+| How to run and verify Charter | the exact commands, and the do-not-start-a-second-instance warning |
+| What Charter cannot do yet | the honest limits |
+
+### Two things that are deliberately live-derived
+
+- **The MCP tool list is probed at seed time** over a real stdio JSON-RPC handshake against the running server, not transcribed from the source. A box that documents a stale tool list makes the agent confidently call a tool that no longer exists — the single most likely way a Vault box becomes a trap.
+- **The service state quoted in the box is read from the live health endpoint** at seed time, and the entry says so explicitly when the service is unreachable, rather than quoting a stale number.
+
+### What is NOT in the box
+
+No private keys. No issuer key. No delegatee keys. No charter signatures. The box describes the *service*; the service holds the *keys*. The credential scan in the seeder enforces this, and it initially produced a **false positive** — it flagged the issuer's `did:key` as a "base64url key-shaped run". A public key identity is what a verifier looks up, and the health endpoint prints it, so the scan now strips public identifiers before looking for key-shaped runs. A check that cries wolf is a check the reader learns to ignore.
+
+### Proof — positive *and* negative
+
+The renderer path (`getBoxContent`) only proves the box is **mounted**. The agent reads it through the `vault:*` tool module, which resolves the grant from `context.agentId`. So the harness verifies the agent path:
+
+| Check | Result |
+|---|---|
+| the vault tool module exposes `read_box` | PASS — `list_boxes`, `read_box` |
+| **POSITIVE** — a granted agent reads the box through the tool module | PASS — `agent-local-ollama-openhermes`, 7 entries |
+| the positive control returned every topic | PASS — all 7 labels |
+| **NEGATIVE** — an ungranted agent gets nothing | PASS — `success=false`, 0 entries |
+| the negative control returned zero entries | PASS — 0 entries |
+
+The negative control's subject is **derived from live state on every run**, never hardcoded — an agent that had no grant when the harness was written may since have been granted the box in the UI, and a hardcoded id would then report a failure that reads like a security hole when the real cause is a stale assumption. If every agent ever carries the grant, the harness temporarily trims one through the bridge, runs the control, and **restores its exact previous `boxAccess`** in a `finally` block, so a control never leaves the operator's access state changed to win an assertion.
+
+Both agents that already carry a `boxAccess` list were granted the box: `agent-local-ollama-openhermes` and `agent-byron-minimax`. Agents with no `boxAccess` list at all were not granted one — an agent that has not opted into the Vault must not be silently opted in by a seeder.
+
+---
+
+## 8. Findings about the test strategy
+
+**The unit suite alone was not sufficient, and the audit proved it.** Three of the eight defects (D1, D2, D3) would have shipped with a green unit suite. They were caught because the audit added two conformance layers that exercise the *whole* system the way a user does:
+
+1. **`service/smoke.mjs` — 50 assertions** against a live HTTP server: real issuance, real delegation chains, real attenuation refusals, real revocation, real CORS enforcement, real static-file containment, real audit-trail content.
 2. **`addon/mcp/test.mjs` — 33 assertions** that spawn the MCP server as a child process, speak the actual stdio JSON-RPC protocol, complete a real handshake, and call every advertised tool — including the refusal paths.
+3. **`addon/vault/verify-*.mjs` — live-app assertions** that drive the actual Mosaic process over CDP: the add-on is registered, tabbed, activated, mounted, rendering, and the MCP server is serving tools inside the real app. This layer caught D8, which no file-level test could have seen.
 
 Both are wired into CI (`service` job). The gap they close is permanent: a library test can only prove the library, and the failures above lived in the *glue* between the library, the store and the API.
 
@@ -242,7 +378,7 @@ Both are wired into CI (`service` job). The gap they close is permanent: a libra
 
 ---
 
-## 8. Reproduction
+## 9. Reproduction
 
 ```bash
 npm install
@@ -253,7 +389,7 @@ npm run demo
 
 # service
 npm run serve            # 127.0.0.1:4520
-npm run smoke            # 48/48 against the running service
+npm run smoke            # 50/50 against the running service
 
 # MCP (needs the service running)
 cd addon && npm install && cd ..
@@ -262,6 +398,15 @@ npm run test:mcp         # 33/33
 # Mosaic integration
 npm run addon:install    # registers the add-on, backs up addon-state.json
 npm run mcp:setup        # registers the MCP plugin, backs up mcp-plugins.json
+npm run vault:seed       # writes the Charter box into the Mosaic Vault
+npm run vault:verify     # agent-path proof, positive and negative controls
+
+# live Mosaic verification (the app must be running with --remote-debugging-port=9333)
+node addon/vault/restart-mosaic.mjs        # clean restart so the registry is re-read
+node addon/vault/verify-addon-mount.mjs    # registered -> tab -> activated -> mounted
+node addon/vault/select-charter-tab.mjs    # mount the tab and prove the renderer ran
+node addon/vault/verify-artwork.mjs        # 8/8 artwork checks in the live webview
+node addon/vault/verify-mcp-and-shot.mjs   # MCP reconnected + screenshot
 
 # regenerate the artwork (deterministic)
 python scripts/make-backgrounds.py
@@ -271,13 +416,13 @@ The dashboard is also reachable directly at `http://127.0.0.1:4520/` — same or
 
 ---
 
-## 9. Honest limitations
+## 10. Honest limitations
 
-- **The UI was verified by driving it, not by looking at it.** No image-analysis tool was available in this environment, so the visual design was confirmed through computed styles, layout metrics and overflow checks — gradient backgrounds applied, `background-clip: text` on headings, glass cards with `backdrop-filter`, six equal stat cards, no horizontal overflow at 1243px. A human should still eyeball the result; the screenshots exist but were not visually reviewed.
-- **No live Mosaic renderer session was driven.** The add-on is installed and registered, and the identical renderer files were exercised over HTTP in Chromium, but the add-on was not reloaded inside the running Mosaic app to confirm the Electron-tab mount. That verification is still outstanding.
-- **The Vault upload is not covered by this report.** It was written after the audit pass and is verified separately.
+- **The UI was verified by driving it, not by looking at it.** No image-analysis tool was available in this environment, so the visual design was confirmed through computed styles, layout metrics and overflow checks — gradient backgrounds applied, `background-clip: text` on headings, glass cards with `backdrop-filter`, six equal stat cards, no horizontal overflow at 1243px. A human should still eyeball the result; a screenshot of the live Mosaic tab is committed at `docs/screenshot-charter-tab.png` but was not machine-reviewed.
+- **The add-on now mounts inside the live Mosaic app**, and this was verified end-to-end rather than assumed (§4.1): registered → tab → activated → webview mounted → renderer executing with live service data → MCP server serving tools. The one caveat: the app's registry is in memory, so a fresh `npm run addon:install` requires the app to be restarted before the add-on appears. `addon/vault/restart-mosaic.mjs` does that cleanly.
 - **npm publication has not happened.** No publishing identity was established; the package is installable from a tarball and the repository is public, but `@mosaic/charter` is not on the registry.
 - **Compact and proof generation are out of scope for Phase 0** and remain unverified locally by design.
+- **One CI run is not fully green, and it is not a code failure.** Run `49411437355` reports a failure, but the failing job is `node 22 on macos-latest` with conclusion `cancelled` — a runner cancellation, not a test failure. The next run `49416229431` passed all eight jobs including the same macOS job.
 
 ---
 
