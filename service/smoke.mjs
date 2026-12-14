@@ -9,7 +9,21 @@
  * Usage: node service/smoke.mjs [baseUrl]
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 const BASE = (process.argv[2] || 'http://127.0.0.1:4520').replace(/\/+$/, '');
+
+// The directory the renderer is served from, and its PARENT - the sibling
+// directory the static-file containment test uses as its canary target.
+const RENDERER_PARENT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'addon',
+  'mosaic-addon',
+  'charter',
+);
 
 let pass = 0;
 let fail = 0;
@@ -231,6 +245,47 @@ check('the add-on origin is echoed', allowedOrigin.headers.get('access-control-a
 
 const foreign = await fetch(`${BASE}/api/health`, { headers: { Origin: 'https://evil.example' } });
 check('a foreign origin is refused with 403', foreign.status === 403, `got ${foreign.status}`);
+
+/* -------------------------------------------------- static file containment */
+
+console.log('\nSTATIC FILE CONTAINMENT');
+
+// A canary OUTSIDE the renderer directory, in a SIBLING whose name merely
+// extends the base ("renderer-evil" next to "renderer"). A plain
+// startsWith(baseDir) test would accept that path - the string
+// "…\renderer-evil\canary.txt" does start with "…\renderer" - so the
+// containment check must be a separator-boundary test, not a prefix test.
+const siblingDir = path.join(RENDERER_PARENT, 'renderer-evil');
+fs.mkdirSync(siblingDir, { recursive: true });
+const canary = path.join(siblingDir, 'canary.txt');
+fs.writeFileSync(canary, 'SIBLING_ESCAPE_SUCCEEDED\n', 'utf8');
+try {
+  const attacks = [
+    '/app/../renderer-evil/canary.txt',
+    '/app/..%2frenderer-evil%2fcanary.txt',
+    '/app/..%5crenderer-evil%5ccanary.txt',
+    '/app/%2e%2e/renderer-evil/canary.txt',
+    '/app/..%252f..%252frenderer-evil%252fcanary.txt',
+    '/app/....//renderer-evil//canary.txt',
+    '/app/%252e%252e/renderer-evil/canary.txt',
+    '/../renderer-evil/canary.txt',
+    '/app/subdir/../../renderer-evil/canary.txt',
+  ];
+  const leaks = [];
+  for (const a of attacks) {
+    const res = await fetch(`${BASE}${a}`);
+    const body = await res.text();
+    if (body.includes('SIBLING_ESCAPE_SUCCEEDED')) leaks.push(`${a} -> ${res.status}`);
+  }
+  check('no static request escapes the renderer directory', leaks.length === 0, leaks.join('; ') || `${attacks.length} attacks contained`);
+
+  // And the legitimate file still serves, so the guard is not simply
+  // refusing everything.
+  const okFile = await fetch(`${BASE}/app/index.html`);
+  check('the renderer shell still serves', okFile.status === 200, `got ${okFile.status}`);
+} finally {
+  fs.rmSync(siblingDir, { recursive: true, force: true });
+}
 
 /* -------------------------------------------------------------- done */
 

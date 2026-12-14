@@ -146,10 +146,23 @@ function corsGuard(req, res) {
  *
  * `baseDir` is the root the path is resolved under. The resolved path must
  * stay inside it, so a request for `../../etc/passwd` cannot escape.
+ *
+ * The containment test is a SEPARATOR-BOUNDARY test, not a plain
+ * `startsWith`. A plain prefix test also accepts a SIBLING directory whose
+ * name merely extends the base - "…\\renderer-evil\\x" starts with
+ * "…\\renderer" - so it would pass the check while sitting outside the
+ * directory the check is meant to confine. Resolving both paths and
+ * requiring the result to be the base itself or to continue past it with a
+ * separator closes that gap.
+ *
+ * The path is also resolved (not just joined), so a '..' segment is
+ * collapsed before the comparison rather than after it.
  */
 function serveFrom(res, baseDir, rel) {
-  const file = path.join(baseDir, rel);
-  if (!file.startsWith(baseDir)) {
+  const root = path.resolve(baseDir);
+  const file = path.resolve(root, rel);
+  const contained = file === root || file.startsWith(root + path.sep);
+  if (!contained) {
     sendJson(res, 403, { ok: false, error: 'forbidden_path' });
     return true;
   }
