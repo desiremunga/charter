@@ -19,12 +19,25 @@
   "files": [
     "src/",
     "bin/",
+    "service/",
+    "addon/mosaic-addon/",
+    "addon/mcp/",
+    "addon/scripts/",
+    "scripts/",
     "README.md",
-    "docs/DESIGN.md"
+    "docs/DESIGN.md",
+    "docs/AUDIT-REPORT.md"
   ],
   "scripts": {
     "test": "node test/run.js",
-    "demo": "node examples/demo.js"
+    "demo": "node examples/demo.js",
+    "serve": "node service/server.js",
+    "smoke": "node service/smoke.mjs",
+    "mcp": "node addon/mcp/server.js",
+    "test:mcp": "node addon/mcp/test.mjs",
+    "addon:install": "node addon/scripts/install-addon.js",
+    "mcp:setup": "node addon/mcp/setup.js",
+    "backgrounds": "python scripts/make-backgrounds.py"
   },
   "keywords": [
     "agent-authority",

@@ -30,22 +30,36 @@ export function generateKeyPair() {
 
 /** Build the DER SPKI blob Node's crypto needs to import a raw Ed25519 key. */
 function spkiFromRaw(publicKey) {
+  const raw = Buffer.from(publicKey);
+  // The length check is not decoration. A seed that is not exactly 32 bytes
+  // produces a DER blob whose trailing bytes Node ignores, so crypto happily
+  // imports the FIRST 32 bytes of the wrong material and signs with a key
+  // nobody holds. Failing loudly here turns a silent unverifiable
+  // signature into an immediate, obvious error.
+  if (raw.length !== 32) {
+    throw new TypeError(`ed25519 public key must be 32 bytes, got ${raw.length}`);
+  }
   // SubjectPublicKeyInfo prefix for Ed25519 (RFC 8410), 12 bytes.
   return Buffer.concat([
     Buffer.from([0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00]),
-    Buffer.from(publicKey),
+    raw,
   ]);
 }
 
 /** Build the DER PKCS#8 blob for a raw 32-byte Ed25519 seed. */
 function pkcs8FromRaw(privateKey) {
+  const raw = Buffer.from(privateKey);
+  // See spkiFromRaw: a wrong-length seed is silently truncated by Node.
+  if (raw.length !== 32) {
+    throw new TypeError(`ed25519 seed must be 32 bytes, got ${raw.length}`);
+  }
   // PrivateKeyInfo prefix for Ed25519, 16 bytes.
   return Buffer.concat([
     Buffer.from([
       0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
       0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
     ]),
-    Buffer.from(privateKey),
+    raw,
   ]);
 }
 

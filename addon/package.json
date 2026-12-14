@@ -1,0 +1,19 @@
+{
+  "name": "@mosaic/charter-addon",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mosaic add-on and MCP server for Charter. The core @mosaic/charter package stays zero-dependency; only this surface has runtime dependencies.",
+  "type": "module",
+  "scripts": {
+    "mcp": "node mcp/server.js",
+    "setup": "node mcp/setup.js",
+    "install-addon": "node scripts/install-addon.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.76"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

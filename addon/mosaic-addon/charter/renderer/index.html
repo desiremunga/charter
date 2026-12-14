@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Charter — Delegation Receipts</title>
+<!--
+  config.js is published by the setup script and must load before the page's
+  own script: the renderer cannot read process env, so the API base URL has
+  to arrive through this file. The protocol handler serves the add-on's
+  renderer/ directory at the scheme root, so config.js is a sibling of
+  index.html.
+-->
+<script src="config.js"></script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- The backdrop: the generated aurora artwork, with the CSS gradients
+     layered over it as a fallback for when the image has not loaded. -->
+<div class="backdrop" aria-hidden="true">
+  <div class="backdrop-img"></div>
+  <div class="backdrop-texture"></div>
+  <div class="backdrop-tint"></div>
+  <div class="backdrop-vignette"></div>
+</div>
+
+<header class="topbar">
+  <div class="brand">
+    <img class="seal" src="assets/seal.png" alt="" width="34" height="34">
+    <div>
+      <h1>Charter</h1>
+      <p>Delegation receipts — <em>Attestor proves what happened. Charter proves what was allowed.</em></p>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <div class="pill-row" id="status-pills"></div>
+    <button class="btn btn-ghost" id="btn-refresh" title="Reload data from the service">Refresh</button>
+  </div>
+</header>
+
+<main class="shell">
+
+  <!-- ───────────────────────────── overview ───────────────────────────── -->
+  <section class="view active" id="view-overview">
+    <div class="hero">
+      <div class="hero-copy">
+        <span class="eyebrow">Portable · Revocable · Selectively disclosable</span>
+        <h2>Authority an agent can prove,<br>and a node can enforce.</h2>
+        <p>
+          A Charter is a signed statement that a principal authorised a delegatee to act
+          within a bounded scope, until a deadline, under explicit boundaries.
+          Mosaic issues it. A HyperCycle node verifies it before serving a call.
+        </p>
+        <div class="hero-cta">
+          <button class="btn btn-primary" data-goto="issue">Issue a charter</button>
+          <button class="btn btn-ghost" data-goto="verify">Verify one</button>
+          <button class="btn btn-ghost" data-goto="simulate">Simulate a call</button>
+        </div>
+      </div>
+      <div class="hero-stats" id="hero-stats"></div>
+    </div>
+
+    <h3 class="section-title">The ledger</h3>
+    <div class="cards" id="stat-cards"></div>
+
+    <h3 class="section-title">Charters</h3>
+    <div class="table-wrap">
+      <table id="charter-table">
+        <thead>
+          <tr>
+            <th>Delegation</th><th>Status</th><th>Principal</th><th>Delegatee</th>
+            <th>Scope</th><th>Boundaries</th><th>Expires</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="charter-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ─────────────────────────────── issue ─────────────────────────────── -->
+  <section class="view" id="view-issue">
+    <div class="split">
+      <div class="panel">
+        <h3 class="panel-title">Issue a charter</h3>
+        <p class="panel-sub">
+          The issuer is the service's own key. Instructions, if given, are hashed into
+          the claims and travel out of band — they are never in the envelope.
+        </p>
+
+        <label class="field">
+          <span>Label</span>
+          <input id="f-label" type="text" placeholder="Payments agent — read only" autocomplete="off">
+        </label>
+
+        <label class="field">
+          <span>Principal DID <em>(the human or org being represented)</em></span>
+          <input id="f-principal" type="text" placeholder="did:key:z6Mk…" autocomplete="off">
+        </label>
+
+        <label class="field">
+          <span>Delegatee DID <em>(the agent being authorised)</em></span>
+          <div class="row">
+            <input id="f-delegatee" type="text" placeholder="did:key:z6Mk…" autocomplete="off">
+            <button class="btn btn-ghost btn-sm" id="btn-new-delegatee" title="Generate a fresh delegatee keypair">New key</button>
+          </div>
+        </label>
+
+        <label class="field">
+          <span>Scope patterns <em>(one per line — <code>*</code> one segment, <code>**</code> any depth)</em></span>
+          <textarea id="f-scope" rows="4" spellcheck="false">hypercycle://*/aim/*/mail/**
+mcp://tool/payments#transfer</textarea>
+        </label>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Max spend</span>
+            <div class="row">
+              <input id="f-amount" type="number" min="0" step="0.01" value="100" placeholder="0.00">
+              <input id="f-currency" type="text" value="USDC" placeholder="CCY" style="max-width:110px">
+            </div>
+          </label>
+          <label class="field">
+            <span>Max calls</span>
+            <input id="f-maxcalls" type="number" min="0" step="1" value="50" placeholder="unlimited">
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Allowed methods <em>(comma separated)</em></span>
+            <input id="f-methods" type="text" placeholder="GET, POST" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Lifetime</span>
+            <select id="f-ttl">
+              <option value="900">15 minutes</option>
+              <option value="3600" selected>1 hour</option>
+              <option value="86400">24 hours</option>
+              <option value="604800">7 days</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Delegate from <em>(optional — narrows the parent's authority)</em></span>
+          <select id="f-parent"><option value="">— none: this is a root charter —</option></select>
+        </label>
+
+        <label class="field">
+          <span>Instructions <em>(private; hashed into the claims, not published)</em></span>
+          <textarea id="f-instructions" rows="2" placeholder="Only read mail; never send." spellcheck="false"></textarea>
+        </label>
+
+        <div class="actions">
+          <button class="btn btn-primary" id="btn-issue">Issue charter</button>
+          <button class="btn btn-ghost" id="btn-reset-issue">Reset</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3 class="panel-title">Result</h3>
+        <div id="issue-result" class="result-empty">
+          Issue a charter to see the signed envelope, its claims digest and the
+          delegation id here.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ─────────────────────────────── verify ─────────────────────────────── -->
+  <section class="view" id="view-verify">
+    <div class="split">
+      <div class="panel">
+        <h3 class="panel-title">Verify a charter</h3>
+        <p class="panel-sub">
+          Verification is the whole product: signature, expiry, revocation, and the
+          delegation chain walked all the way up. A charter whose parent is missing
+          from the ledger is <strong>refused</strong>, not trusted.
+        </p>
+        <label class="field">
+          <span>Charter</span>
+          <select id="v-charter"><option value="">— select a charter —</option></select>
+        </label>
+        <div class="actions">
+          <button class="btn btn-primary" id="btn-verify">Verify</button>
+          <button class="btn btn-ghost" id="btn-verify-all">Audit every charter</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h3 class="panel-title">Verdict</h3>
+        <div id="verify-result" class="result-empty">Select a charter and press Verify.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ────────────────────────────── simulate ────────────────────────────── -->
+  <section class="view" id="view-simulate">
+    <div class="split">
+      <div class="panel">
+        <h3 class="panel-title">Simulate a call</h3>
+        <p class="panel-sub">
+          The node-side question: may this agent do this, right now, under this charter?
+          A refusal names the exact rule that refused it.
+        </p>
+        <label class="field">
+          <span>Charter</span>
+          <select id="s-charter"><option value="">— select a charter —</option></select>
+        </label>
+        <label class="field">
+          <span>Method</span>
+          <select id="s-method">
+            <option>GET</option><option>POST</option><option>PUT</option>
+            <option>DELETE</option><option>PATCH</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Resource URI</span>
+          <input id="s-uri" type="text" placeholder="hypercycle://node1/aim/2/mail/list" autocomplete="off">
+        </label>
+        <div class="grid-2">
+          <label class="field">
+            <span>Cost <em>(optional)</em></span>
+            <input id="s-cost" type="number" min="0" step="0.01" placeholder="0.00">
+          </label>
+          <label class="field">
+            <span>Currency</span>
+            <input id="s-currency" type="text" value="USDC" placeholder="CCY">
+          </label>
+        </div>
+        <div class="actions">
+          <button class="btn btn-primary" id="btn-simulate">Check the call</button>
+          <button class="btn btn-ghost" id="btn-preset">Load a preset</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h3 class="panel-title">Verdict</h3>
+        <div id="simulate-result" class="result-empty">Pick a charter and describe a call.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ──────────────────────────────── audit ─────────────────────────────── -->
+  <section class="view" id="view-audit">
+    <div class="panel">
+      <h3 class="panel-title">Audit trail</h3>
+      <p class="panel-sub">
+        Append-only. Every issue, verification, scope check, refusal and revocation is
+        recorded here with the exact rule that decided it.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>When</th><th>Event</th><th>Detail</th></tr></thead>
+          <tbody id="audit-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ──────────────────────────────── chain ─────────────────────────────── -->
+  <section class="view" id="view-chain">
+    <div class="panel">
+      <h3 class="panel-title">Delegation chain</h3>
+      <p class="panel-sub">
+        A child may narrow its parent — never widen it. Scope, spend, call count and
+        lifetime all attenuate downwards, and the whole chain is verified to its root.
+      </p>
+      <div id="chain-tree" class="chain"></div>
+    </div>
+  </section>
+
+</main>
+
+<nav class="tabbar" id="tabbar">
+  <button class="tab active" data-view="overview"><span class="tab-ico">◈</span>Overview</button>
+  <button class="tab" data-view="issue"><span class="tab-ico">✦</span>Issue</button>
+  <button class="tab" data-view="verify"><span class="tab-ico">✓</span>Verify</button>
+  <button class="tab" data-view="simulate"><span class="tab-ico">▶</span>Simulate</button>
+  <button class="tab" data-view="chain"><span class="tab-ico">⛓</span>Chain</button>
+  <button class="tab" data-view="audit"><span class="tab-ico">≡</span>Audit</button>
+</nav>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<!-- Revocation is the most consequential thing this UI can do, so it gets a
+     real dialog: the operator sees which charter is being withdrawn, states
+     a reason that is recorded in the audit trail, and confirms explicitly.
+     Nothing is revoked by a single stray click. -->
+<div class="modal-backdrop" id="revoke-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="revoke-title">
+    <h3 class="modal-title" id="revoke-title">Revoke this charter?</h3>
+    <p class="modal-sub">
+      Charter <span class="mono" id="revoke-target"></span> will stop authorising any call.
+      The revocation is signed by the service issuer key and recorded in the audit trail.
+    </p>
+    <label class="field">
+      <span>Reason <em>(recorded in the audit trail)</em></span>
+      <input type="text" id="revoke-reason" placeholder="e.g. rotated to a new agent" autocomplete="off">
+    </label>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="revoke-cancel">Cancel</button>
+      <button class="btn btn-danger" id="revoke-confirm">Revoke authority</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

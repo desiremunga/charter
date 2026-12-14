@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 1,
+  "id": "charter",
+  "version": "1.0.0",
+  "name": "Charter",
+  "description": "Delegation receipts: issue, verify, delegate and revoke portable authority for AI agents. Chain, scope and audit trail, live.",
+  "author": "Mosaic",
+  "minAppVersion": "0.1.9",
+  "ipcNamespace": "charter",
+  "mountPoint": "tab",
+  "tab": {
+    "label": "Charter",
+    "icon": "ShieldCheck",
+    "order": 86
+  },
+  "renderer": {
+    "entry": "renderer/index.html"
+  },
+  "updates": {
+    "checkMode": "manual"
+  }
+}

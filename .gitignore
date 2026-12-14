@@ -8,3 +8,20 @@ node_modules/
 charter.json
 revoked.json
 .DS_Store
+
+# The service's runtime data directory.
+#
+# This holds the issuer private key, the delegatee private keys the service
+# minted, the issued charters and the audit trail. None of it belongs in
+# git, and the `*.key` rule above does NOT cover it: the issuer key is
+# named `issuer.key`, but the delegatee keys live in `delegatees.json`.
+#
+# This is a private key store. Excluding it is a security control, not a
+# tidiness preference.
+data/
+service/data/
+
+# Generated artwork. It is rebuilt deterministically by
+# `python scripts/make-backgrounds.py`, so there is no reason to commit
+# megabytes of PNG to the repository.
+addon/mosaic-addon/charter/renderer/assets/
