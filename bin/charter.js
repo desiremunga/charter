@@ -77,9 +77,33 @@ function fail(message, detail) {
   process.exit(1);
 }
 
+const USAGE = `charter — issue, inspect and verify delegation receipts.
+
+  charter issue   --scope <pattern> [--scope <pattern> ...] --delegatee <did>
+                   [--principal <did>] [--max-spend 5000 --currency USDC]
+                   [--max-calls 10] [--ttl 3600] [--instructions "..."]
+                   [--out charter.json]
+
+  charter verify  --file charter.json [--revoked revoked.json]
+
+  charter scope   --file charter.json --resource <uri> [--method POST]
+
+  charter revoke  --file charter.json --out revoked.json [--reason "..."]
+
+  charter demo    — runs the full issue -> delegate -> call -> refuse loop
+                   against an in-process mock node.
+
+The issuer key is read from CHARTER_ISSUER_KEY (base64url Ed25519 seed) or
+generated and printed. Keys are never written to disk by this tool.`;
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const command = args._[0];
+
+  if (!command || command === '--help' || command === '-h' || command === 'help') {
+    process.stdout.write(`${USAGE}\n`);
+    return;
+  }
 
   switch (command) {
     case 'issue': {
@@ -183,8 +207,8 @@ async function main() {
     }
 
     default:
-      process.stderr.write(fs.readFileSync(new URL(import.meta.url), 'utf8').split('*/')[0].split('/**')[1] ?? '');
-      fail(`unknown command: ${command ?? '(none)'}`);
+      process.stdout.write(`${USAGE}\n`);
+      fail(`unknown command: ${command}`);
   }
 }
 

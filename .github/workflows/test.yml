@@ -1,0 +1,49 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['20', '22']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Run the test suite
+        run: npm test
+      - name: Run the end-to-end demo
+        run: npm run demo
+
+  package:
+    name: pack and check the published artefact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm pack --dry-run
+      - name: Install the tarball into a clean project and import it
+        run: |
+          npm pack
+          mkdir -p /tmp/consumer && cd /tmp/consumer
+          npm init -y >/dev/null
+          npm install "$GITHUB_WORKSPACE"/charter-*.tgz
+          node --input-type=module -e "
+            import { issueCharter, verifyCharter } from '@mosaic/charter';
+            import { createCharterGuard } from '@mosaic/charter/hypercycle';
+            if (typeof issueCharter !== 'function') throw new Error('root export broken');
+            if (typeof createCharterGuard !== 'function') throw new Error('hypercycle export broken');
+            console.log('consumer import ok');
+          "

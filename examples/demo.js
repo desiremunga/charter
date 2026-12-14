@@ -118,8 +118,8 @@ export async function runDemo() {
       await impostorClient.callAim({ slot: 0, actionPath: 'mail/envelope', payload: { bucket: 'demo' } });
       no('expected the node to refuse');
     } catch (err) {
-      const msg = JSON.parse(err.body ?? '{}').error ?? '';
-      /holder attestation/.test(msg) ? ok('node refused: holder attestation does not verify') : no(`unexpected error: ${msg}`);
+      const code = JSON.parse(err.body ?? '{}').code;
+      code === 'holder_binding_violation' ? ok(`node refused: ${code}`) : no(`expected holder_binding_violation, got ${code}`);
     }
 
     // ---- 6. spend budget ------------------------------------------------
