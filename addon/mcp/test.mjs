@@ -169,6 +169,8 @@ try {
   check('the issued summary names the boundaries', /max spend 250 USDC/.test(issueRes.text), issueRes.text.slice(0, 300));
   const delegationId = (issueRes.text.match(/delegation id\s*:\s*(\S+)/) || [])[1];
   check('the delegation id was captured', Boolean(delegationId));
+  const shortId = (issueRes.text.match(/short id\s*:\s*(\S+)/) || [])[1];
+  check('the short id was captured', Boolean(shortId), issueRes.text.slice(0, 200));
 
   const listRes = await mcp.callTool('charter_list');
   check('charter_list shows the charter', listRes.text.includes(delegationId || 'zzz'), listRes.text.slice(0, 200));
@@ -176,6 +178,14 @@ try {
   const verifyRes = await mcp.callTool('charter_verify', { delegationId });
   check('charter_verify reports VALID', /VALID/.test(verifyRes.text), verifyRes.text.slice(0, 200));
   check('charter_verify shows the chain', /chain \(oldest first\)/.test(verifyRes.text));
+
+  // The ledger DISPLAYS the short id, so that is the identifier an operator
+  // will actually paste. It has to resolve, or the product lies about which
+  // charter is meant. (This is the D9 defect, seen from the MCP surface.)
+  const verifyByShort = await mcp.callTool('charter_verify', { delegationId: shortId });
+  check('charter_verify accepts the short id', /VALID/.test(verifyByShort.text), verifyByShort.text.slice(0, 200));
+  const listByShort = await mcp.callTool('charter_list');
+  check('charter_list shows the short id', listByShort.text.includes(shortId || 'zzz'), listByShort.text.slice(0, 200));
 
   const allowRes = await mcp.callTool('charter_check_call', {
     delegationId,

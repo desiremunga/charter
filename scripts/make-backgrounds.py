@@ -153,7 +153,7 @@ def make_hero(path, w=1920, h=1080):
     noise = noise.resize((w, h), Image.Resampling.BILINEAR)
     base = Image.blend(base, Image.merge("RGB", (noise, noise, noise)), 0.022)
 
-    base.save(path, "PNG", optimize=True)
+    save(base, path)
     return path
 
 
@@ -173,7 +173,7 @@ def make_panel(path, size=512):
                 int(VIOLET[2] * t * 0.55 + CYAN[2] * t * 0.18),
             )
     img = img.filter(ImageFilter.GaussianBlur(size / 14))
-    img.save(path, "PNG", optimize=True)
+    save(img, path)
     return path
 
 
@@ -201,8 +201,24 @@ def make_seal(path, size=256):
     d.ellipse([cx - 26, cy - 26, cx + 26, cy + 26], fill=AMBER + (240,))
 
     img = img.filter(ImageFilter.GaussianBlur(0.4))
-    img.save(path, "PNG", optimize=True)
+    save(img, path)
     return path
+
+
+def save(img, path):
+    """Write an image as both PNG and WebP.
+
+    PNG is the reference format, but a 1920x1080 aurora backdrop is 1.6 MB
+    as PNG and ~60 KB as WebP. The renderer asks for the WebP first and
+    falls back to the PNG, so the add-on stays small without losing the
+    fallback for any renderer that cannot do WebP.
+    """
+    stem, _ = os.path.splitext(path)
+    png = stem + ".png"
+    webp = stem + ".webp"
+    img.save(png, "PNG", optimize=True)
+    img.save(webp, "WEBP", quality=92, method=6)
+    return png, webp
 
 
 def main():

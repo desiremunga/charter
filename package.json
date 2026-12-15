@@ -34,6 +34,7 @@
     "demo": "node examples/demo.js",
     "serve": "node service/server.js",
     "smoke": "node service/smoke.mjs",
+    "probe": "node service/integrity-probe.mjs",
     "mcp": "node addon/mcp/server.js",
     "test:mcp": "node addon/mcp/test.mjs",
     "addon:install": "node addon/scripts/install-addon.js",

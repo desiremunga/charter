@@ -43,13 +43,40 @@ async function evalIn(wsUrl, expression) {
   return r.result?.value;
 }
 
+// Watch the network directly. The page's own performance API does not
+// record CSS background images inside the Mosaic webview, so the only
+// trustworthy answer to "which bytes did the renderer actually pull?" comes
+// from the Network domain.
+async function artworkRequests(wsUrl) {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(wsUrl);
+    const seen = new Set();
+    let seq = 0;
+    const send = (method, params) => ws.send(JSON.stringify({ id: ++seq, method, params }));
+    const finish = () => { clearTimeout(timer); try { ws.close(); } catch { } resolve([...seen]); };
+    const timer = setTimeout(finish, 12000);
+    ws.addEventListener('open', () => {
+      send('Network.enable');
+      send('Runtime.evaluate', { expression: 'location.reload()' });
+    });
+    ws.addEventListener('message', (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.method !== 'Network.responseReceived') return;
+      const url = m.params?.response?.url || '';
+      if (!url.endsWith('.webp') && !url.endsWith('.png')) return;
+      seen.add(url.split('/').pop());
+    });
+    ws.addEventListener('error', finish);
+  });
+}
+
 const ts = await targets();
 const webview = ts.find((t) => (t.url || '').includes('mosaic-addon://charter'));
 if (!webview) { console.error('The Charter webview is not mounted.'); process.exit(1); }
 
 console.log('=== THE ARTWORK, IN THE LIVE WEBVIEW ===');
 const art = await evalIn(webview.webSocketDebuggerUrl, `(async () => {
-  const files = ['assets/hero.png', 'assets/panel.png', 'assets/seal.png'];
+  const files = ['assets/hero.webp', 'assets/hero.png', 'assets/panel.webp', 'assets/panel.png', 'assets/seal.webp', 'assets/seal.png'];
   const loaded = [];
   for (const f of files) {
     const ok = await new Promise((resolve) => {
@@ -94,8 +121,17 @@ const art = await evalIn(webview.webSocketDebuggerUrl, `(async () => {
     };
   });
 
+  // Which asset files were actually requested over the wire. This is what
+  // settles whether the renderer is using the small WebP or quietly pulling
+  // the 1.6 MB PNG as well.
+  const requested = performance.getEntriesByType('resource')
+    .map((e) => e.name)
+    .filter((n) => n.endsWith('.webp') || n.endsWith('.png'))
+    .map((n) => n.split('/').pop().split('?')[0]);
+
   return {
     loaded,
+    requested: [...new Set(requested)],
     layers,
     heading: h1 ? { text: (h1.textContent||'').trim().slice(0,60), bgImage: h1cs.backgroundImage.slice(0,130), clip: h1cs.webkitBackgroundClip || h1cs.backgroundClip, color: h1cs.color } : null,
     card: card ? { backdrop: cardcs.backdropFilter || cardcs.webkitBackdropFilter, bg: cardcs.backgroundColor.slice(0,60), border: cardcs.borderColor } : null,
@@ -118,6 +154,32 @@ for (const l of art.loaded) {
 const artLayers = art.layers.filter((l) => l.image.includes('url('));
 check('a background layer uses a generated image', artLayers.length > 0, `${artLayers.length} image layers`);
 check('every image layer is visible', artLayers.every((l) => l.visible), artLayers.map((l) => `${l.sel} ${l.w}x${l.h}`).join(' | '));
+
+// A comma-separated list of url()s in background-image is NOT a fallback:
+// the browser paints EVERY one of them as its own layer. So the backdrop
+// must carry exactly ONE image layer - two means the 1.6 MB PNG is being
+// drawn on top of the WebP and the size saving is being thrown away.
+const topLevelLayers = (s) => {
+  let depth = 0, parts = 1;
+  for (const ch of s) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    else if (ch === ',' && depth === 0) parts++;
+  }
+  return parts;
+};
+const maxImageLayers = Math.max(0, ...artLayers.map((l) =>
+  topLevelLayers(l.image) - (l.image.startsWith('linear-gradient') ? 1 : 0)));
+check('no background paints the same artwork twice', maxImageLayers <= 1, `max ${maxImageLayers} image layers in one element`);
+
+// And the bytes on the wire must be the small ones. This is measured from
+// the Network domain, not from the page's resource timing, which does not
+// record CSS background images inside the Mosaic webview.
+const wire = await artworkRequests(webview.webSocketDebuggerUrl);
+const webpFetched = wire.filter((n) => n.endsWith('.webp'));
+const bigPngFetched = wire.filter((n) => /^(hero|panel)\.png$/.test(n));
+check('the renderer fetches the WebP artwork', webpFetched.length > 0, `webp: ${webpFetched.join(', ') || 'none'}`);
+check('the renderer does not pull the large PNG backdrops', bigPngFetched.length === 0, `large png on the wire: ${bigPngFetched.join(', ') || 'none'}`);
 if (art.heading) check('the heading uses a gradient text clip', /text/.test(art.heading.clip || ''), `clip=${art.heading.clip}`);
 if (art.card) check('the panel uses a backdrop blur', /blur/.test(art.card.backdrop || ''), art.card.backdrop);
 check('every stat card is blurred and laid out', art.statCards.length > 0 && art.statCards.every((c) => /blur/.test(c.backdrop || '') && c.w > 0 && c.h > 0), `${art.statCards.length} cards, widths ${[...new Set(art.statCards.map((c) => c.w))].join('/')}`);

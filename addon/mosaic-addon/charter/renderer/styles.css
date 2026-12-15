@@ -89,6 +89,31 @@ html, body {
   animation: drift 64s ease-in-out infinite alternate-reverse;
 }
 
+/* The WebP artwork is a quarter the size of the PNG and is what every
+   current renderer will actually fetch. image-set() is used rather than a
+   plain url() list, because a comma-separated list of urls is NOT a
+   fallback - it paints EVERY one of them as a separate layer, which
+   double-draws the backdrop and makes the PNG load anyway. image-set()
+   picks exactly one. Where image-set() is unsupported the PNG above
+   stands on its own. */
+@supports (background-image: image-set(url("a.png") type("image/png"))) {
+  .backdrop-img {
+    background-image:
+      linear-gradient(160deg, rgba(124, 58, 237, 0.20), transparent 55%),
+      image-set(
+        url("assets/hero.webp") type("image/webp"),
+        url("assets/hero.png") type("image/png")
+      );
+  }
+
+  .backdrop-texture {
+    background-image: image-set(
+      url("assets/panel.webp") type("image/webp"),
+      url("assets/panel.png") type("image/png")
+    );
+  }
+}
+
 /* The CSS gradient underneath is the fallback: if the artwork is missing
    the page still looks deliberate rather than broken. */
 .backdrop-tint {
@@ -137,6 +162,10 @@ html, body {
   width: 34px; height: 34px;
   filter: drop-shadow(0 4px 12px rgba(124, 58, 237, 0.55));
 }
+
+/* The seal ships as WebP with a PNG fallback; the <picture> wrapper must not
+   add a line box of its own. */
+picture { display: contents; }
 
 .brand h1 {
   margin: 0;
@@ -618,6 +647,34 @@ td.mono, .mono {
   font-size: 11.5px;
 }
 
+/* The short id in the ledger is the identifier the operator can actually
+   see, so make it copyable - it hands over the FULL delegation id. */
+.copy-id {
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 7px;
+  cursor: copy;
+  letter-spacing: 0.02em;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.copy-id:hover {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(139, 92, 246, 0.5);
+  color: #fff;
+}
+
+.copy-id::after {
+  content: ' ⧉';
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.copy-id:hover::after { opacity: 0.75; }
+
 .did {
   font-family: var(--mono);
   font-size: 11px;
@@ -854,3 +911,16 @@ td.mono, .mono {
 .toast.show { opacity: 1; transform: none; }
 .toast.ok  { border-color: rgba(52, 211, 153, 0.45); }
 .toast.bad { border-color: rgba(244, 63, 94, 0.5); }
+
+/* The clipboard can be refused inside a webview. This is the last resort:
+   show the id in a toast the operator can actually select and copy by hand,
+   rather than a modal prompt that would freeze the tab. */
+.toast.copy {
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  word-break: break-all;
+  max-width: 420px;
+}

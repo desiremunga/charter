@@ -49,18 +49,19 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 |---|---|---|
 | Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **60/60 pass** |
 | End-to-end demo | `node examples/demo.js` | **Pass** — issue → call → refuse → holder-binding → revocation |
-| HTTP service | `node service/smoke.mjs` against a live server | **50/50 pass** |
+| HTTP service | `node service/smoke.mjs` against a live server | **54/54 pass** |
+| Service integrity | `node service/integrity-probe.mjs` — issue → persist → verify → authorise → refuse → revoke → audit | **14/14 pass** |
 | MCP server | `node addon/mcp/test.mjs` — real stdio JSON-RPC handshake, every tool invoked | **33/33 pass** |
 | Operator UI | driven in real Chromium: issued a charter, ran allowed + refused calls, verified, audited, revoked | **Pass** |
 | Operator UI, in Mosaic | mounted as add-on #18 in the live Mosaic app; the renderer ran inside `mosaic-addon://charter` with live service data | **Pass** — see §4.1 |
-| Generated artwork | loaded and painted inside the live Mosaic webview | **Pass** — 8/8 checks (§4.2) |
+| Generated artwork | loaded and painted inside the live Mosaic webview | **Pass** — 14/14 checks (§4.2) |
 | Packaging | `npm pack` → clean-project install → import → CLI | **Pass** |
 | Mosaic install | add-on registered (backup written); MCP registered as 17th plugin | **Pass**, 16 pre-existing plugins preserved |
 | Mosaic restart | app closed over CDP and relaunched with its original flags; add-on registry re-read from disk | **Pass** — add-on and MCP both live after restart |
 | Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks, 8 topics |
 | CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green in runs `49416229431`, `49421162397` and `49421421716`; the macOS jobs are **intermittently cancelled** by the runner in other runs (not test failures) — see §10 |
 
-**Defects found and fixed during this audit: 8.** All are listed in §5 with root cause and regression coverage. Three of them were found *by this audit*, not by the existing test suite — which is itself a finding (§7).
+**Defects found and fixed during this audit: 10.** All are listed in §5 with root cause and regression coverage. Five of them were found *by this audit*, not by the existing test suite — which is itself a finding (§7).
 
 **Outstanding risk (not a defect, a deployment constraint):** the service binds `127.0.0.1:4520` and holds the issuer private key. It must not be exposed off-loopback without authentication. See §6.
 
@@ -154,6 +155,7 @@ Every row below is enforced by code and covered by a test.
 | 22 | The audit trail is append-only | JSONL; a truncated final line never invalidates the rows above it |
 | 23 | Mosaic state is never clobbered | Installer and MCP registration are additive; both back up first |
 | 24 | A registered add-on is a *mounted* add-on | Registration, tab activation, webview mount and live renderer execution are each verified separately (§4.1) |
+| 25 | Every advertised identifier resolves | One shared resolver; `charterId`, `delegationId`, `id` and `shortId` all name the same charter on every endpoint — 12/12 combinations asserted |
 
 ### 4.1 The add-on inside the live Mosaic app
 
@@ -187,16 +189,23 @@ Background art that fails to load still leaves a page that "looks fine" in a tex
 
 | Check | Result |
 |---|---|
-| `assets/hero.png` loads | **Pass** — 1920×1080 |
-| `assets/panel.png` loads | **Pass** — 512×512 |
-| `assets/seal.png` loads | **Pass** — 256×256 |
+| `assets/hero.webp` / `assets/hero.png` load | **Pass** — 1920×1080 |
+| `assets/panel.webp` / `assets/panel.png` load | **Pass** — 512×512 |
+| `assets/seal.webp` / `assets/seal.png` load | **Pass** — 256×256 |
 | A background layer references a generated image | **Pass** — 2 layers |
-| Every image layer is visible (non-zero box, not transparent) | **Pass** — 1322×543 and 1416×582 |
+| Every image layer is visible (non-zero box, not transparent) | **Pass** — 1339×550 and 1414×581 |
+| **No background paints the same artwork twice** | **Pass** — max 1 image layer per element |
+| **The renderer fetches the WebP artwork** | **Pass** — measured on the wire |
+| **The renderer does not pull the large PNG backdrops** | **Pass** — no `hero.png`/`panel.png` on the wire |
 | The heading uses a gradient text clip | **Pass** — `background-clip: text` |
 | The panel uses a backdrop blur | **Pass** — `blur(10px)` |
 | Every stat card is blurred and laid out | **Pass** — 6 cards, all 192px wide |
 
-`addon/vault/verify-artwork.mjs` runs these checks. A screenshot of the live tab is committed at `docs/screenshot-charter-tab.png`.
+`addon/vault/verify-artwork.mjs` runs these checks — **14/14 pass**. A screenshot of the live tab is committed at `docs/screenshot-charter-tab.png`.
+
+Two of those checks exist because of D10 below, and one of them needed a subtle fix of its own. The page's own `performance.getEntriesByType('resource')` does **not** record CSS background images inside the Mosaic webview, so asking it "which bytes did you pull?" silently returns nothing — and a check that passes because it observed *no* PNG at all looks exactly like a check that passes because no PNG was fetched. The verdict is therefore taken from the CDP `Network` domain instead, which reports the requests as they happen.
+
+The "no background paints the same artwork twice" check counts **layers**, not `url()` tokens. An `image-set()` holds several urls and still paints exactly one layer, so counting urls would have reported a false failure against a correct implementation.
 
 ### Trust model
 
@@ -246,7 +255,9 @@ The service now retains the keys for delegatees it mints, in `data/delegatees.js
 
 `/api/verify` accepted `charterId | delegationId | charter`; `/api/check` accepted only `charterId | charter`. A caller using the identifier name from the wrong endpoint got `not_found` for a Charter that existed.
 
-**Fix.** `/api/check` accepts `charterId`, `delegationId` and `id`. All endpoints now take any of the three.
+**Fix.** `/api/check` accepts `charterId`, `delegationId` and `id`.
+
+> **This fix was incomplete, and this report originally overstated it.** The first version of this section claimed that "all endpoints now take any of the three". That was wrong: `/api/revoke` was never touched, and `id` was not accepted by `verify` either. The real defect was bigger than one endpoint — see **D9**, which supersedes this one. The lesson is recorded in §8: a fix to one endpoint is not a fix to the API unless the endpoint set is shared.
 
 ### D5 — `require()` in an ESM module
 **Severity: medium. Component: `service/lib/store.js`.**
@@ -293,6 +304,63 @@ The cause is that a running Mosaic holds its add-on registry **in memory**. A fi
 **Fix.** `addon/vault/restart-mosaic.mjs` closes the app over CDP (`Browser.close` — a clean shutdown, so the app flushes its own state) and relaunches it with the flags it was observed running with. The add-on and the MCP plugin are then verified *live*: registered → tab → activated → webview mounted → renderer executing → MCP serving tools. Each stage is a separate assertion, because they are separate things and only the last one is the product actually working.
 
 **Found by:** driving the real app over CDP, not by reading the installer.
+
+### D9 — The API advertised identifiers that did not resolve
+**Severity: medium. Component: `service/lib/store.js`, `service/lib/engine.js`, `service/server.js`.**
+
+Every charter summary exposes three names, and the operator ledger **displays** the short one:
+
+| Identifier | Example |
+|---|---|
+| `delegationId` | `097d0099-526e-4e76-9b79-de57b857f545` |
+| `shortId` | `097d0099` |
+| `id` | the claims digest, a 64-char hex hash |
+
+None of them resolved consistently. `findCharter()` matched **only** `claims.delegationId`, so `shortId` and `id` resolved nowhere, under any field name. On top of that, each endpoint spelled out its own aliases: `/api/revoke` accepted **only** `delegationId`, and neither `verify` nor `check` accepted `id`.
+
+The measured matrix before the fix — every identifier form, every alias, against every endpoint:
+
+| value | alias | verify | check | revoke |
+|---|---|---|---|---|
+| delegationId | `charterId` | ok | ok | **not_found** |
+| delegationId | `delegationId` | ok | ok | ok |
+| delegationId | `id` | **not_found** | **not_found** | **not_found** |
+| shortId | *(any alias)* | **not_found** | **not_found** | **not_found** |
+| id (hash) | *(any alias)* | **not_found** | **not_found** | **not_found** |
+
+**Why it matters.** The ledger's first column shows the short id. An operator who copies the identifier they can actually see and pastes it into the Verify field gets `not_found` — which reads as *"this charter does not exist"*, not as *"the API does not accept the name you used"*. The authority looked missing when it was only misaddressed. And `revoke` — the most consequential operation in the product — accepted the narrowest identifier set of any endpoint, so a caller using the alias the other endpoints took could not withdraw authority at all.
+
+**Fix.** One shared resolver. `resolveCharterRef()` in `service/lib/engine.js` is now the single way a caller names a charter: it accepts `charter`, `charterId`, `delegationId`, `id` and `shortId`, and the **value** may be any of the three identifier forms. `verify`, `check` and `revoke` all route through it, so the endpoints cannot drift apart again. `findCharter()` in the store now resolves a delegationId, an 8-character short id, or the claims digest, in that order.
+
+The same matrix after the fix: **12/12 combinations resolve.** The smoke suite asserts all twelve permanently, so a regression cannot reintroduce this.
+
+**Found by:** an independent integrity probe that asked the live API "can I name this charter every way the API says I can?" — a question the existing suites never asked, because they always used the one name that happened to work.
+
+### D10 — The artwork shipped in nobody's checkout
+**Severity: medium (product completeness). Component: `.gitignore`, `scripts/make-backgrounds.py`, `addon/mosaic-addon/charter/renderer/assets/`.**
+
+The generated backdrops were listed in `.gitignore`, on the reasoning that `python scripts/make-backgrounds.py` rebuilds them deterministically. The reasoning was wrong in a way that only shows up on a clean machine: **the artwork is not a build artifact, it is the product's visual identity.** The colourful backdrop is the thing the operator actually sees, and a clone of the repository had to install Python and Pillow before the add-on looked right — and a clone that had not yet done that shipped a flat, deliberately "fallback" gradient that looked like a missing-asset bug.
+
+The installed copy in the live Mosaic app *did* have the artwork, which is precisely why this survived so long: every check ran against the working directory, where the files were always present.
+
+**Fix.** The assets are committed. The generator still writes both formats, and the renderer asks for the WebP first — a 1920×1080 aurora backdrop is 1.6 MB as PNG and 114 KB as WebP — with the PNG kept as a real fallback.
+
+That fallback needed a subtlety that was itself a defect worth recording. The first attempt was:
+
+```css
+background-image: linear-gradient(...), url("assets/hero.webp"), url("assets/hero.png");
+```
+
+**That is not a fallback.** A comma-separated list of `url()`s in `background-image` is a list of *layers*, so the browser paints the PNG **on top of** the WebP — it fetches both, draws both, and the size saving is thrown away. The correct construct is `image-set()`, which picks exactly one:
+
+```css
+background-image:
+  linear-gradient(...),
+  image-set(url("assets/hero.webp") type("image/webp"),
+           url("assets/hero.png") type("image/png"));
+```
+
+**Found by:** checking the *computed* style of the live webview and counting layers, then reading the bytes actually requested over the wire. The layer count and the wire trace are now permanent assertions (§4.2), because both the bug and the false-confidence check that hid it were invisible to a presence-only test.
 
 ---
 
@@ -366,15 +434,22 @@ Both agents that already carry a `boxAccess` list were granted the box: `agent-l
 
 ## 8. Findings about the test strategy
 
-**The unit suite alone was not sufficient, and the audit proved it.** Three of the eight defects (D1, D2, D3) would have shipped with a green unit suite. They were caught because the audit added two conformance layers that exercise the *whole* system the way a user does:
+**The unit suite alone was not sufficient, and the audit proved it.** Five of the ten defects (D1, D2, D3, D9, D10) would have shipped with a green unit suite. They were caught because the audit added conformance layers that exercise the *whole* system the way a user does:
 
-1. **`service/smoke.mjs` — 50 assertions** against a live HTTP server: real issuance, real delegation chains, real attenuation refusals, real revocation, real CORS enforcement, real static-file containment, real audit-trail content.
-2. **`addon/mcp/test.mjs` — 33 assertions** that spawn the MCP server as a child process, speak the actual stdio JSON-RPC protocol, complete a real handshake, and call every advertised tool — including the refusal paths.
-3. **`addon/vault/verify-*.mjs` — live-app assertions** that drive the actual Mosaic process over CDP: the add-on is registered, tabbed, activated, mounted, rendering, and the MCP server is serving tools inside the real app. This layer caught D8, which no file-level test could have seen.
+1. **`service/smoke.mjs` — 54 assertions** against a live HTTP server: real issuance, real delegation chains, real attenuation refusals, real revocation, real CORS enforcement, real static-file containment, real audit-trail content, and the full identifier-alias matrix.
+2. **`service/integrity-probe.mjs` — 14 assertions** that walk a single charter through the whole lifecycle over HTTP — issue → persist → verify → authorise → refuse → revoke → audit — and then find that charter again *by the identifier the ledger displays*. This layer caught D9.
+3. **`addon/mcp/test.mjs` — 33 assertions** that spawn the MCP server as a child process, speak the actual stdio JSON-RPC protocol, complete a real handshake, and call every advertised tool — including the refusal paths.
+4. **`addon/vault/verify-*.mjs` — live-app assertions** that drive the actual Mosaic process over CDP: the add-on is registered, tabbed, activated, mounted, rendering, the MCP server is serving tools inside the real app, and the artwork is actually painted. This layer caught D8 and D10, which no file-level test could have seen.
 
 Both are wired into CI (`service` job). The gap they close is permanent: a library test can only prove the library, and the failures above lived in the *glue* between the library, the store and the API.
 
-**Recommendation carried forward:** treat `smoke.mjs` and `mcp/test.mjs` as required checks, not optional extras.
+**The methodology lesson from D9 and D10.** Every suite up to that point named a charter the same way, because the test author wrote the test *from* the code. D9 lived precisely in the gap between what the code accepted and what the UI told the operator to type. The check that found it was therefore a different *kind* of question — not "does this call succeed?" but "does this call succeed **for every way the API says I can name it?**" — and it is now a permanent assertion. A checklist of behaviours tests the behaviours you thought of; the useful audit question is which behaviours you *advertised* but never *exercised*.
+
+D10 is the same shape of failure in a different medium. The product *advertised* colourful generated backdrops; the repository *withheld* them; every check ran in a working tree where they happened to be present. The question that found it was "what does a clean clone of this actually contain?" — which no amount of testing the current directory can answer.
+
+There is a third pattern worth naming, because it nearly cost a real defect. Two of the checks written for D10 would have passed **for the wrong reason**: the page's resource-timing API does not record CSS background images in this webview, so a check for "no large PNG was fetched" passed on the strength of observing *nothing at all*. A check that cannot fail is not a check. Each of these now has to produce positive evidence — a layer count, a wire trace — rather than merely failing to produce a complaint.
+
+**Recommendation carried forward:** treat `smoke.mjs`, `integrity-probe.mjs` and `mcp/test.mjs` as required checks, not optional extras.
 
 ---
 
@@ -389,7 +464,8 @@ npm run demo
 
 # service
 npm run serve            # 127.0.0.1:4520
-npm run smoke            # 50/50 against the running service
+npm run smoke            # 54/54 against the running service
+npm run probe            # 14/14 — full lifecycle over HTTP, then find it by the displayed id
 
 # MCP (needs the service running)
 cd addon && npm install && cd ..
@@ -405,7 +481,7 @@ npm run vault:verify     # agent-path proof, positive and negative controls
 node addon/vault/restart-mosaic.mjs        # clean restart so the registry is re-read
 node addon/vault/verify-addon-mount.mjs    # registered -> tab -> activated -> mounted
 node addon/vault/select-charter-tab.mjs    # mount the tab and prove the renderer ran
-node addon/vault/verify-artwork.mjs        # 8/8 artwork checks in the live webview
+node addon/vault/verify-artwork.mjs        # 14/14 artwork checks in the live webview
 node addon/vault/verify-mcp-and-shot.mjs   # MCP reconnected + screenshot
 
 # regenerate the artwork (deterministic)

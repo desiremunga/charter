@@ -56,11 +56,46 @@
     t.textContent = message;
     t.className = `toast show ${kind}`;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.className = 'toast'; }, 4200);
+    toastTimer = setTimeout(() => { t.className = 'toast'; }, kind === 'copy' ? 12000 : 4200);
+  }
+
+  /* ---------------------------------------------------------------- copy */
+
+  // The ledger shows the short id; other tools need the full one. Copy the
+  // full delegation id so an operator never has to retype it.
+  //
+  // The clipboard API is the happy path but is refused in some webview
+  // contexts, and execCommand is the older fallback. Neither may BLOCK the
+  // renderer: a window.prompt() here would freeze the whole add-on tab, so
+  // the last resort simply shows the id for the operator to select.
+  async function copyId(value) {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast('Delegation id copied', 'ok');
+      return;
+    } catch {
+      /* fall through to the legacy path */
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) {
+        toast('Delegation id copied', 'ok');
+        return;
+      }
+    } catch {
+      /* fall through to the manual path */
+    }
+    toast(`Delegation id: ${value}`, 'copy');
   }
 
   /* ------------------------------------------------------------ formatting */
-
   const shortenDid = (did) => {
     if (!did) return '—';
     if (did.length <= 22) return did;
@@ -162,7 +197,9 @@
       if (b.allowedMethods?.length) bits.push(b.allowedMethods.join('/'));
       return `
         <tr>
-          <td class="mono">${esc(c.shortId)}</td>
+          <td class="mono">
+            <button class="copy-id" data-copy="${esc(c.delegationId)}" title="Copy the full delegation id (${esc(c.shortId)} is the short form shown here)">${esc(c.shortId)}</button>
+          </td>
           <td>${statusPill(c.status)}</td>
           <td><span class="did" title="${esc(c.principal)}">${esc(shortenDid(c.principal))}</span></td>
           <td><span class="did" title="${esc(c.delegatee)}">${esc(shortenDid(c.delegatee))}</span></td>
@@ -188,6 +225,13 @@
 
     tbody.querySelectorAll('[data-revoke]').forEach((btn) => {
       btn.addEventListener('click', () => askRevoke(btn.dataset.revoke, btn.dataset.revokeLabel));
+    });
+
+    // The ledger DISPLAYS the short id but other tools need the full one,
+    // so make the displayed id copyable. (See the D9 note in the audit
+    // report: the identifier an operator can see must be usable.)
+    tbody.querySelectorAll('[data-copy]').forEach((btn) => {
+      btn.addEventListener('click', () => copyId(btn.dataset.copy));
     });
   }
 

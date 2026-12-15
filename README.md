@@ -302,6 +302,15 @@ src/
 bin/charter.js        CLI: issue | verify | scope | revoke | demo
 examples/demo.js      the full story, end to end
 test/                 60 tests, run via test/run.js
+service/              the local Charter service (HTTP API + operator UI host)
+  lib/engine.js       the single policy engine - one implementation of the rules
+  lib/store.js        atomic persistence; the issuer key lives here
+  smoke.mjs           54 assertions against a live server
+  integrity-probe.mjs 14 assertions across one charter's whole lifecycle
+addon/
+  mosaic-addon/charter/  the Mosaic add-on (renderer + generated artwork)
+  mcp/                the MCP server and its stdio conformance test
+scripts/make-backgrounds.py  regenerates the artwork (PNG + WebP)
 ```
 
 ---

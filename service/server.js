@@ -253,7 +253,13 @@ const ROUTES = {
   },
 
   'POST /api/verify': async (params, url, body) => {
-    const result = engine.verify(body.charter ?? body.charterId ?? body.delegationId ?? null, body);
+    // Every endpoint names a charter the same way: `charter`, `charterId`,
+    // `delegationId`, `id` or `shortId`, with the value being any of the
+    // three identifier forms.
+    const resolved = engine.resolveCharterRef(body);
+    const result = resolved.ok
+      ? engine.verify(resolved.charter, body)
+      : { ok: false, error: 'not_found', message: 'no such charter', detail: null };
     return { status: result.ok ? 200 : 400, body: result };
   },
 

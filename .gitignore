@@ -21,7 +21,16 @@ revoked.json
 data/
 service/data/
 
-# Generated artwork. It is rebuilt deterministically by
-# `python scripts/make-backgrounds.py`, so there is no reason to commit
-# megabytes of PNG to the repository.
-addon/mosaic-addon/charter/renderer/assets/
+# Generated artwork.
+#
+# This used to be ignored, on the reasoning that `python scripts/make-backgrounds.py`
+# rebuilds it deterministically. That was the wrong call: the artwork is not a
+# build artifact, it is the product's VISUAL IDENTITY, and the whole point of
+# the colourful backdrops is that they are there. A clone that has to install
+# Python and Pillow before the add-on looks right is a worse product.
+#
+# The generator still writes both formats, and the renderer asks for the WebP
+# first: a 1920x1080 aurora backdrop is 1.6 MB as PNG and 114 KB as WebP, and
+# the PNG is kept as the fallback for any renderer that cannot do WebP.
+#
+# The assets are therefore COMMITTED, not ignored.

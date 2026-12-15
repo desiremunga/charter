@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { generateKeyPair } from '../../src/keys.js';
+import { charterId } from '../../src/charter.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = process.env.CHARTER_DATA_DIR || path.resolve(HERE, '..', '..', 'data');
@@ -87,8 +88,48 @@ export function listCharters() {
   return Array.isArray(rows) ? rows : [];
 }
 
-export function findCharter(delegationId) {
-  return listCharters().find((r) => r.charter?.claims?.delegationId === delegationId) ?? null;
+/**
+ * Find a charter by ANY of the identifiers the API advertises.
+ *
+ * The summary of every charter exposes three names, and the operator ledger
+ * displays the short one:
+ *
+ *   delegationId  the uuid, e.g.  097d0099-526e-4e76-9b79-de57b857f545
+ *   shortId       the first 8    e.g.  097d0099
+ *   id            the claims digest (a 64-char hex hash)
+ *
+ * All three name the same charter, so all three must resolve. Matching only
+ * the delegationId - as this did - meant that copying the identifier an
+ * operator can actually see out of the ledger produced `not_found` from every
+ * endpoint.
+ *
+ * @param {string} id a delegationId, shortId or claims digest
+ */
+export function findCharter(id) {
+  if (typeof id !== 'string' || id === '') return null;
+  const needle = id.trim();
+  const rows = listCharters();
+  // Exact delegationId first - it is unambiguous and the common case.
+  const byDelegation = rows.find((r) => r.charter?.claims?.delegationId === needle);
+  if (byDelegation) return byDelegation;
+  // Then the short id, which is a prefix of the delegationId.
+  const byShort = rows.find((r) => {
+    const did = r.charter?.claims?.delegationId;
+    return typeof did === 'string' && did.slice(0, 8) === needle;
+  });
+  if (byShort) return byShort;
+  // Then the claims digest.
+  return (
+    rows.find((r) => {
+      const claims = r.charter?.claims;
+      if (!claims) return false;
+      try {
+        return charterId(r.charter) === needle;
+      } catch {
+        return false;
+      }
+    }) ?? null
+  );
 }
 
 /**

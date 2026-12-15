@@ -151,7 +151,7 @@ server.tool(
   'charter_verify',
   'Read-only. Verify a charter end to end: issuer signature, expiry, revocation, and the whole delegation chain walked to its root. Use this to check whether a charter is still authoritative. A charter whose parent is missing from the ledger is REFUSED, not trusted.',
   {
-    delegationId: z.string().optional().describe('Delegation id of the charter to verify. Omit to use the most recently issued charter.'),
+    delegationId: z.string().optional().describe('Identifier of the charter to verify. Accepts the full delegation id, the short id shown in the ledger, or the claims digest - all three name the same charter. Omit to use the most recently issued charter.'),
   },
   async (args) => {
     let id = args.delegationId;
@@ -174,7 +174,7 @@ server.tool(
   'charter_check_call',
   'Read-only. Answer the node-side question: may this agent make this call, right now, under this charter? Checks the charter is valid and unrevoked, that the resource URI and method fall inside the scope, and that the cost fits the boundary. This does NOT spend anything - it is a check, not an execution.',
   {
-    delegationId: z.string().describe('Delegation id of the charter to check against.'),
+    delegationId: z.string().describe('Identifier of the charter to check against. Accepts the full delegation id, the short id shown in the ledger, or the claims digest.'),
     resourceUri: z.string().describe('The resource URI of the proposed call, e.g. "hypercycle://node1/aim/2/mail/list".'),
     method: z.string().optional().describe('HTTP method of the proposed call, e.g. GET. Omit only when the charter does not restrict methods.'),
     cost: z.number().nonnegative().optional().describe('Cost of the call, if known.'),
@@ -200,7 +200,7 @@ server.tool(
   'charter_revoke',
   'MUTATES state: revokes a charter immediately, by signing a revocation record with the service issuer key. Use this when authority must be withdrawn. A revoked charter stops authorising any call. The revocation is recorded in the audit trail.',
   {
-    delegationId: z.string().describe('Delegation id of the charter to revoke.'),
+    delegationId: z.string().describe('Identifier of the charter to revoke. Accepts the full delegation id, the short id shown in the ledger, or the claims digest.'),
     reason: z.string().optional().describe('Why it is being revoked. Recorded in the revocation record and the audit trail.'),
   },
   async (args) => {

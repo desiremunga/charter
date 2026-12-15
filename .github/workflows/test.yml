@@ -47,6 +47,8 @@ jobs:
           echo "the service did not come up"; cat /tmp/charter-service.log; exit 1
       - name: Run the service smoke test
         run: node service/smoke.mjs
+      - name: Run the service integrity probe
+        run: node service/integrity-probe.mjs
       - name: Install the add-on dependencies
         working-directory: addon
         run: npm install --no-audit --no-fund

@@ -62,6 +62,49 @@ function parentResolver() {
 /* ------------------------------------------------------------------ summary */
 
 /**
+ * The ONE way a caller names a charter.
+ *
+ * Every endpoint accepts the same aliases, and every alias resolves to the
+ * same charter. This exists because the aliases used to be spelled out per
+ * endpoint, and they drifted: `/api/check` took `charterId | delegationId`,
+ * `/api/revoke` took only `delegationId`, and neither accepted `id`. A
+ * caller using the identifier name from the wrong endpoint got `not_found`
+ * for a charter that existed - which reads like the charter was missing
+ * rather than like the API was inconsistent.
+ *
+ * Accepted aliases, in order:
+ *   charter       a literal charter envelope
+ *   charterId     the claims digest
+ *   delegationId  the uuid
+ *   id            the claims digest
+ *   shortId       the first 8 characters of the uuid
+ *
+ * The VALUE may be any of the three identifier forms, so
+ * `{ charterId: '097d0099' }` resolves exactly like
+ * `{ delegationId: '097d0099-526e-...' }`.
+ *
+ * @returns {{ok: true, charter: object, record: object}|{ok: false, error: string, message: string}}
+ */
+export function resolveCharterRef(args = {}) {
+  // A literal envelope wins over any id.
+  if (args.charter && typeof args.charter === 'object' && args.charter.claims) {
+    const rec = findCharter(args.charter.claims.delegationId);
+    return { ok: true, charter: args.charter, record: rec };
+  }
+  const id = args.charterId ?? args.delegationId ?? args.id ?? args.shortId ?? '';
+  const rec = findCharter(typeof id === 'string' ? id : '');
+  if (!rec) {
+    return {
+      ok: false,
+      error: 'not_found',
+      message: 'no such charter',
+      detail: null,
+    };
+  }
+  return { ok: true, charter: rec.charter, record: rec };
+}
+
+/**
  * A compact, display-ready view of a charter.
  * The renderer uses this; it deliberately omits nothing that identifies the
  * authority but omits the bulk of the signature bytes.
@@ -292,17 +335,10 @@ export function verify(charterOrId = null, opts = {}) {
 export function check(args = {}) {
   try {
     const { resourceUri, method = null, cost = null } = args;
-    let charter = args.charter;
-    if (!charter) {
-      // Accept any of the three identifiers the rest of the API uses, so a
-      // caller never has to remember which name a given endpoint takes.
-      const id = args.charterId ?? args.delegationId ?? args.id ?? '';
-      const rec = findCharter(id);
-      if (!rec) {
-        return { ok: false, error: 'not_found', message: 'no such charter', detail: null };
-      }
-      charter = rec.charter;
-    }
+    // The same aliases every other endpoint takes.
+    const resolved = resolveCharterRef(args);
+    if (!resolved.ok) return resolved;
+    const charter = resolved.charter;
     if (!charter?.claims) {
       return { ok: false, error: 'malformed', message: 'charter must carry claims', detail: null };
     }
@@ -361,12 +397,15 @@ export function check(args = {}) {
  */
 export function revoke(args = {}) {
   try {
-    const { delegationId, reason = 'revoked by operator', revokerPrivateKey = null } = args;
-    const rec = findCharter(delegationId);
-    if (!rec) {
-      return { ok: false, error: 'not_found', message: 'no such charter', detail: null };
-    }
-    const charter = rec.charter;
+    const { reason = 'revoked by operator', revokerPrivateKey = null } = args;
+    // The same aliases every other endpoint takes. This endpoint used to
+    // accept `delegationId` only, so a caller using the alias the other
+    // endpoints take got `not_found` for a charter that existed.
+    const resolved = resolveCharterRef(args);
+    if (!resolved.ok) return resolved;
+    const rec = resolved.record;
+    const charter = resolved.charter;
+    const delegationId = charter.claims.delegationId;
 
     const issuer = loadIssuerKey();
     const entitled = new Set([

@@ -214,6 +214,72 @@ const verifyRevoked = await api('/api/verify', { method: 'POST', body: { charter
 check('a revoked charter fails verification', verifyRevoked.json.ok === false);
 check('verify revocation names revoked', verifyRevoked.json.error === 'revoked', `got ${verifyRevoked.json.error}`);
 
+/* ------------------------------------------- identifier aliases (D9) */
+
+console.log('\nidentifier aliases');
+// Every endpoint names a charter the same way, and every identifier form
+// the summary advertises resolves. This used to be true for none of the
+// combinations: /api/revoke accepted only `delegationId`, neither verify
+// nor check accepted `id`, and the short id - the one the operator ledger
+// DISPLAYS - resolved nowhere at all.
+const aliasCharter = await api('/api/charters', {
+  method: 'POST',
+  body: {
+    principalDid,
+    delegateeDid,
+    scope: ['hypercycle://*/aim/*/mail/**'],
+    ttlSeconds: 3600,
+    label: 'alias test',
+  },
+});
+check('an alias-test charter was issued', aliasCharter.json.ok === true);
+
+const aliasForms = [
+  ['delegationId', aliasCharter.json.summary?.delegationId],
+  ['shortId', aliasCharter.json.summary?.shortId],
+  ['id', aliasCharter.json.summary?.id],
+];
+const aliasNames = ['charterId', 'delegationId', 'id', 'shortId'];
+
+let aliasOk = 0;
+let aliasTotal = 0;
+for (const [formName, formValue] of aliasForms) {
+  for (const name of aliasNames) {
+    aliasTotal += 1;
+    const v = await api('/api/verify', { method: 'POST', body: { [name]: formValue } });
+    const k = await api('/api/check', {
+      method: 'POST',
+      body: { [name]: formValue, method: 'GET', resourceUri: 'hypercycle://node1/aim/2/mail/list' },
+    });
+    if (v.json.ok === true && k.json.ok === true) aliasOk += 1;
+    else {
+      check(
+        `the ${formName} resolves under the alias ${name}`,
+        false,
+        `verify=${v.json.error} check=${k.json.error}`,
+      );
+    }
+  }
+}
+check(
+  'every identifier form resolves under every alias',
+  aliasOk === aliasTotal,
+  `${aliasOk}/${aliasTotal}`,
+);
+
+// And revocation accepts them too - the endpoint that used to be the
+// strictest of all.
+const aliasRevoke = await api('/api/revoke', {
+  method: 'POST',
+  body: { shortId: aliasCharter.json.summary?.shortId, reason: 'alias test' },
+});
+check('revoke accepts the short id', aliasRevoke.json.ok === true, JSON.stringify(aliasRevoke.json).slice(0, 200));
+const aliasRevoke2 = await api('/api/revoke', {
+  method: 'POST',
+  body: { charterId: aliasCharter.json.summary?.id, reason: 'alias test' },
+});
+check('revoke accepts the claims digest', aliasRevoke2.json.ok === true, JSON.stringify(aliasRevoke2.json).slice(0, 200));
+
 /* ---------------------------------------------------------- inventory */
 
 console.log('\ninventory and audit');
