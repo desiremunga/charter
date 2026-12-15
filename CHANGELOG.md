@@ -10,6 +10,33 @@ is the version history; that one is the evidence.
 
 ---
 
+## [0.1.1] — 2026-12-15
+
+### Fixed
+
+- **The publish workflow could not run the MCP conformance suite.** The
+  MCP server's dependencies live in the private `addon/package.json`, and
+  the workflow did not install them, so the publish job died on
+  `ERR_MODULE_NOT_FOUND` — a broken release pipeline, caught on the first
+  real release. The workflow now installs the add-on's private dependencies
+  before the conformance run.
+- **The publish step is now idempotent.** It checks the registry first and
+  skips a version that is already published, so a re-run cannot fail on a
+  version that exists.
+- **The publish step now verifies what it published.** A publish that
+  reports success is not proof that the package is there, so the workflow
+  reads the package back — through the registry, through the API, and by
+  **installing it back and using it** — and fails the job if it is not
+  public, not linked to the repository, or not usable.
+
+### Changed
+
+- The repository now presents itself: a description, a homepage, sixteen
+  topics, a `LICENSE`, a `CHANGELOG.md`, and badges in the README.
+- The audit report and the changelog now ship **inside** the package.
+
+---
+
 ## [0.1.0] — 2026-12-15
 
 The first release. A portable, revocable, selectively disclosable delegation
@@ -117,14 +144,15 @@ re-proven closed afterwards. They fell into five groups:
 
 ### Published
 
-- **Release `v0.1.0`** — <https://github.com/desiremunga/charter/releases/tag/v0.1.0>,
-  with the npm tarball attached (`charter-0.1.0.tgz`).
-- **GitHub Packages** — `@desiremunga/charter@0.1.0`, published from the repo
-  by a workflow that runs the full test suite and the service/MCP
-  conformance suites *before* publishing, and then **reads the package back**
-  — through the registry, through the API, and by installing it and using it.
-  It is public and linked to the repository, so it appears on the repo's
-  Packages tab.
+- **Release `v0.1.1`** — <https://github.com/desiremunga/charter/releases/tag/v0.1.1>,
+  with the npm tarball attached. `v0.1.0` remains published as the earlier
+  release.
+- **GitHub Packages** — `@desiremunga/charter`, published from the repo by a
+  workflow that runs the full test suite and the service/MCP conformance
+  suites *before* publishing, and then **reads the package back** — through
+  the registry, through the API, and by installing it and using it. It is
+  public and linked to the repository, so it appears on the repo's Packages
+  tab.
 - The npmjs name for the same source is `@mosaic/charter`; publishing that one
   needs an npm identity and a `mosaic` org, neither of which exists yet.
 
@@ -155,4 +183,5 @@ re-proven closed afterwards. They fell into five groups:
   issuer key and minted delegatee keys. It is loopback-only with owner-only
   ACLs and must not be exposed off-loopback without authenticated transport.
 
+[0.1.1]: https://github.com/desiremunga/charter/releases/tag/v0.1.1
 [0.1.0]: https://github.com/desiremunga/charter/releases/tag/v0.1.0

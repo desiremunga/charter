@@ -4,7 +4,7 @@
 [![Node 20+](https://img.shields.io/badge/node-%3E%3D20-5FA04E?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-5FA04E)](https://github.com/desiremunga/charter)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/desiremunga/charter/releases)
+[![Release](https://img.shields.io/badge/release-v0.1.1-blue)](https://github.com/desiremunga/charter/releases)
 [![Audit](https://img.shields.io/badge/defects%20fixed-43-green)](docs/AUDIT-REPORT.md)
 [![Node.js](https://img.shields.io/npm/v/@mosaic/charter)](https://www.npmjs.com/package/@mosaic/charter)
 

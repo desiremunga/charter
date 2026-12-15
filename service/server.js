@@ -198,7 +198,7 @@ const ROUTES = {
     body: {
       ok: true,
       service: 'charter',
-      version: '0.1.0',
+      version: '0.1.1',
       port: PORT,
       dataDir: dataDir(),
       pid: process.pid,

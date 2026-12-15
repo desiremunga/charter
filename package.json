@@ -1,6 +1,6 @@
 {
   "name": "@mosaic/charter",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Charter \u2014 portable, verifiable delegation receipts for AI agents. Grant authority to an agent, enforce it at a HyperCycle node, prove it to any third party.",
   "type": "module",
   "license": "MIT",
