@@ -40,6 +40,12 @@ jobs:
       - name: Run the test suite
         run: npm test
 
+      # The MCP server's dependencies live in the private addon/package.json,
+      # never in the published package - the core stays zero-dependency.
+      - name: Install the add-on's private dependencies
+        working-directory: addon
+        run: npm install --no-audit --no-fund
+
       - name: Run the service and MCP conformance suites
         run: |
           node service/server.js > /tmp/charter-service.log 2>&1 &
