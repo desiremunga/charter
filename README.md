@@ -523,7 +523,9 @@ last and this account's macOS runner pool can evict a job that waits too long.
 An evicted job reports `cancelled` with zero steps executed - that is a
 runner-capacity event, not a test failure.
 
-Because this account is often given no macOS runner at all, the macOS job is
+Because this account is often given no macOS runner at all - and the Intel
+image waits indefinitely for one, which would leave the run unfinished - the
+macOS job runs on the Apple Silicon image, whose wait is bounded, and is
 **best-effort**: it runs in full whenever a runner is available and its real
 outcome is reported per job, but it does not decide whether the run passes.
 The release gate is the Ubuntu and Windows matrix, the live-service

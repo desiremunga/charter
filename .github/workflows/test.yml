@@ -69,20 +69,18 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          # macos-13 is the Intel image. macos-latest is the Apple Silicon
-          # image, and on this account its runner pool is starved: a job
-          # that waits more than about fifteen minutes there is cancelled
-          # before it starts, with zero steps executed and no runner name.
-          # macos-13 is schedulable, so the required matrix runs on it.
-          #
-          # The package is pure JavaScript with no native modules and no
-          # binaries, so the architecture difference is not one the test
-          # suite can distinguish; and the Apple Silicon image was seen to
-          # pass whenever a runner did become available.
+          # macos-latest, deliberately. On this account the Apple Silicon
+          # image either hands over a runner fairly promptly - and the job
+          # then runs and passes - or it cancels the job after about
+          # fifteen minutes with zero steps executed. The Intel image
+          # (macos-13) behaves worse: it waits for a runner indefinitely
+          # (waits of thirty-five minutes and more have been observed with
+          # no runner assigned at all), which leaves the whole run
+          # unfinished. A bounded wait is worth more here than a slow one.
           - node: '20'
-            os: macos-13
+            os: macos-latest
           - node: '22'
-            os: macos-13
+            os: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

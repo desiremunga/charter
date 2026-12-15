@@ -1213,10 +1213,11 @@ never executed.
 This account cannot reliably be given a macOS runner. Measured on this
 repository: a macOS job that waits more than about fifteen minutes is
 cancelled before it starts - zero steps executed, no runner name - and on
-the Apple Silicon image (`macos-latest`) the cancellation is close to
-routine. The Intel image (`macos-13`) is schedulable but slow to be given a
-runner: waits of twenty-five minutes and more have been observed with no
-runner assigned at all.
+the Apple Silicon image (`macos-latest`) that cancellation is close to
+routine. The Intel image (`macos-13`) is worse in a different way: it waits
+for a runner indefinitely - thirty-five minutes and more have been observed
+with no runner assigned - which leaves the entire run unfinished. The
+matrix therefore runs on `macos-latest`, whose wait is bounded.
 
 The macOS job therefore carries `continue-on-error: true`. It is still
 dispatched, it still runs the full suite when a runner is available, and
