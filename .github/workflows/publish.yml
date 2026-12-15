@@ -99,11 +99,17 @@ jobs:
             | node -e "
               let s=''; process.stdin.on('data',d=>s+=d).on('end',()=>{
                 const p=JSON.parse(s);
-                console.log('package_name :', p.package_name);
+                console.log('name         :', p.name);
                 console.log('package_type :', p.package_type);
                 console.log('visibility   :', p.visibility);
                 console.log('html_url     :', p.html_url);
                 console.log('repository   :', p.repository && p.repository.full_name);
+                if (!p.name) { console.error('the API returned no package name'); process.exit(1); }
+                if (p.visibility !== 'public') { console.error('the package is not public'); process.exit(1); }
+                if (!p.repository || p.repository.full_name !== 'desiremunga/charter') {
+                  console.error('the package is not linked to the repository');
+                  process.exit(1);
+                }
               });"
           echo "--- install it from the registry ---"
           rm -rf /tmp/charter-consumer && mkdir -p /tmp/charter-consumer

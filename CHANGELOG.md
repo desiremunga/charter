@@ -115,6 +115,19 @@ re-proven closed afterwards. They fell into five groups:
   health probe was read as proof that it was wedged, and because the health
   endpoint it probed was O(N²) over the ledger and took 3.8 to 11.2 seconds.
 
+### Published
+
+- **Release `v0.1.0`** — <https://github.com/desiremunga/charter/releases/tag/v0.1.0>,
+  with the npm tarball attached (`charter-0.1.0.tgz`).
+- **GitHub Packages** — `@desiremunga/charter@0.1.0`, published from the repo
+  by a workflow that runs the full test suite and the service/MCP
+  conformance suites *before* publishing, and then **reads the package back**
+  — through the registry, through the API, and by installing it and using it.
+  It is public and linked to the repository, so it appears on the repo's
+  Packages tab.
+- The npmjs name for the same source is `@mosaic/charter`; publishing that one
+  needs an npm identity and a `mosaic` org, neither of which exists yet.
+
 ### Verification
 
 | Suite | Result |
@@ -132,9 +145,10 @@ re-proven closed afterwards. They fell into five groups:
 
 ### Known limitations
 
-- **Not published to npm.** The tarball builds, installs, imports and runs
-  correctly from a clean consumer project, but no publishing identity has
-  been established.
+- **Not published to npmjs.** The tarball builds, installs, imports and runs
+  correctly from a clean consumer project, and it **is** published to GitHub
+  Packages, but publishing to npmjs needs an npm identity that does not
+  exist yet.
 - **Native Compact compilation is unavailable** in this environment, so
   Phase 1's proof generation has not been exercised locally.
 - **The local service is a high-value authority broker.** It holds the
