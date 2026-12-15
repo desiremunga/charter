@@ -1,0 +1,67 @@
+name: publish
+
+# Publishes the package to GitHub Packages when a release is published.
+#
+# The scope rule: GitHub Packages requires the package scope to match the
+# owner of the repository that publishes it. There is no `mosaic` org on
+# this account, so the artifact published here is scoped to the account
+# owner, `@desiremunga/charter`. The intended npmjs name for the same
+# source is `@mosaic/charter`; publishing that one requires an npm
+# identity and a `mosaic` org, neither of which exists yet.
+#
+# The built-in GITHUB_TOKEN is enough - no personal access token and no
+# stored secret are involved.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    name: publish to GitHub Packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@desiremunga'
+
+      # The package has no runtime dependencies, so there is nothing to
+      # install - but the suite is run before publishing anyway, because a
+      # release that fails its own tests is not a release.
+      - name: Run the test suite
+        run: npm test
+
+      - name: Run the service and MCP conformance suites
+        run: |
+          node service/server.js > /tmp/charter-service.log 2>&1 &
+          echo $! > /tmp/charter-service.pid
+          for i in $(seq 1 30); do
+            if node -e "fetch('http://127.0.0.1:4520/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+              break
+            fi
+            sleep 1
+          done
+          node service/smoke.mjs
+          node service/integrity-probe.mjs
+          node service/lock.test.mjs
+          node addon/mcp/test.mjs
+          node scripts/watchdog-policy.test.mjs
+
+      - name: Show what will be published
+        run: npm pack --dry-run
+
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm pkg set name="@desiremunga/charter"
+          npm publish --registry https://npm.pkg.github.com

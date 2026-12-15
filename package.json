@@ -25,6 +25,8 @@
     "addon/scripts/",
     "addon/vault/",
     "scripts/",
+    "CHANGELOG.md",
+    "LICENSE",
     "README.md",
     "docs/DESIGN.md",
     "docs/AUDIT-REPORT.md"
@@ -65,6 +67,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/desiremunga/charter.git"
+    "url": "git+https://github.com/desiremunga/charter.git",
+    "directory": "."
+  },
+  "author": "Charter contributors",
+  "homepage": "https://github.com/desiremunga/charter#readme",
+  "bugs": {
+    "url": "https://github.com/desiremunga/charter/issues"
   }
 }

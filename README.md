@@ -1,5 +1,13 @@
 # Charter
 
+[![CI](https://github.com/desiremunga/charter/actions/workflows/test.yml/badge.svg)](https://github.com/desiremunga/charter/actions/workflows/test.yml)
+[![Node 20+](https://img.shields.io/badge/node-%3E%3D20-5FA04E?logo=node.js&logoColor=white)](https://nodejs.org)
+[![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-5FA04E)](https://github.com/desiremunga/charter)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/desiremunga/charter/releases)
+[![Audit](https://img.shields.io/badge/defects%20fixed-43-green)](docs/AUDIT-REPORT.md)
+[![Node.js](https://img.shields.io/npm/v/@mosaic/charter)](https://www.npmjs.com/package/@mosaic/charter)
+
 **Portable, verifiable delegation receipts for AI agents.**
 
 > Attestor proves *what happened*.
@@ -14,6 +22,12 @@ Phase 0 (this repo) is the signed, verifiable, enforceable core with **no
 zero-knowledge dependency**. Phase 1 swaps the issuer signature for a Midnight
 credential presentation without changing the claim names or the enforcement
 rules.
+
+**43 defects have been found and fixed** — by two independent audits, by the
+live end-to-end UI pass, by installing the published package into a clean
+directory, and by exercising the watchdog against a loaded service. See
+[`CHANGELOG.md`](CHANGELOG.md) for the version history and
+[`docs/AUDIT-REPORT.md`](docs/AUDIT-REPORT.md) for the evidence.
 
 ---
 
@@ -77,7 +91,24 @@ Attestor is execution evidence. Charter is authority evidence.
 
 ## Install
 
+### As a dependency
+
 ```bash
+npm install @mosaic/charter          # npmjs
+npm install @desiremunga/charter     # GitHub Packages
+```
+
+> **Two names, one source.** GitHub Packages requires the package scope to
+> match the owner of the repository that publishes it, and there is no
+> `mosaic` org on this account — so the artifact published from this repo
+> is scoped to the account owner, `@desiremunga/charter`. The npmjs name
+> for the same source is `@mosaic/charter`; publishing that one needs an
+> npm identity and a `mosaic` org, neither of which exists yet.
+
+### From source
+
+```bash
+git clone https://github.com/desiremunga/charter.git
 cd charter
 npm test                        # 100 tests, 8 files
 node scripts/watchdog-policy.test.mjs   # 19 tests - the watchdog's kill decision
@@ -85,6 +116,14 @@ node examples/demo.js
 ```
 
 No dependencies. Node >= 20. Windows, Linux, macOS.
+
+### Releases
+
+Releases and their notes are on the
+[releases page](https://github.com/desiremunga/charter/releases); the version
+history is in [`CHANGELOG.md`](CHANGELOG.md), and the formal audit - every
+defect found, its root cause and its regression coverage - is in
+[`docs/AUDIT-REPORT.md`](docs/AUDIT-REPORT.md).
 
 > `npm test` runs `test/run.js`, which discovers the test files and runs each
 > one with an explicit path. `node --test "test/*.test.js"` only works from
