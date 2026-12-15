@@ -66,8 +66,57 @@ jobs:
         run: npm pack --dry-run
 
       - name: Publish
+        id: publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npm pkg set name="@desiremunga/charter"
-          npm publish --registry https://npm.pkg.github.com
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "@desiremunga/charter@$VERSION" --registry https://npm.pkg.github.com >/dev/null 2>&1; then
+            echo "version $VERSION is already published - nothing to do"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          else
+            npm publish --registry https://npm.pkg.github.com
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A publish that reports success is not proof that the package is
+      # there. Read it back - through the registry and through the API -
+      # and fail the job if it is not.
+      - name: Verify the published package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          echo "--- registry ---"
+          npm view "@desiremunga/charter@$VERSION" --registry https://npm.pkg.github.com \
+            name version dist.tarball --json
+          echo "--- API ---"
+          curl -sS -H "Authorization: Bearer $NODE_AUTH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/users/desiremunga/packages/npm/charter" \
+            | node -e "
+              let s=''; process.stdin.on('data',d=>s+=d).on('end',()=>{
+                const p=JSON.parse(s);
+                console.log('package_name :', p.package_name);
+                console.log('package_type :', p.package_type);
+                console.log('visibility   :', p.visibility);
+                console.log('html_url     :', p.html_url);
+                console.log('repository   :', p.repository && p.repository.full_name);
+              });"
+          echo "--- install it from the registry ---"
+          rm -rf /tmp/charter-consumer && mkdir -p /tmp/charter-consumer
+          cd /tmp/charter-consumer
+          npm init -y >/dev/null
+          npm install "@desiremunga/charter@$VERSION" --registry https://npm.pkg.github.com
+          node --input-type=module -e "
+            import { issueCharter, verifyCharter, generateKeyPair } from '@desiremunga/charter';
+            const p = generateKeyPair(), d = generateKeyPair();
+            const c = issueCharter({ issuerPrivateKey: p.privateKey, issuerDid: p.did,
+              principalDid: p.did, delegateeDid: d.did, scope: ['mcp://tool/*'],
+              boundaries: { maxCalls: 3 }, ttlSeconds: 600 });
+            const v = verifyCharter(c);
+            console.log('installed package issues and verifies:', v.ok === true);
+            if (v.ok !== true) process.exit(1);
+          "
