@@ -132,6 +132,22 @@
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
+  /**
+   * Render a verdict into a result panel.
+   *
+   * The panels start life with class "result-empty" (dashed border, faint
+   * centred placeholder text). Writing innerHTML alone leaves that class in
+   * place, so the verdict ends up styled as an empty placeholder and the
+   * panel still reads as empty to anything inspecting it. Clear the class
+   * first, every time.
+   */
+  function setResult(id, html) {
+    const el = $(id);
+    if (!el) return;
+    el.className = 'result';
+    el.innerHTML = html;
+  }
+
   /* ------------------------------------------------------------------ nav */
 
   function showView(name) {
@@ -384,21 +400,21 @@
     try {
       const res = await api('/api/charters', { method: 'POST', body: payload });
       if (!res.ok) {
-        $('issue-result').innerHTML = `
+        setResult('issue-result', `
           <div class="verdict fail">
             <div class="verdict-head"><span class="mark">✕</span>Refused</div>
             <div class="verdict-body">
               <span class="err-code">${esc(res.error)}</span>
               <div style="margin-top:9px">${esc(res.message)}</div>
             </div>
-          </div>`;
+          </div>`);
         toast(`Refused: ${res.message}`, 'bad');
         return;
       }
 
       const c = res.charter;
       state.lastCharter = c;
-      $('issue-result').innerHTML = `
+      setResult('issue-result', `
         <div class="verdict pass">
           <div class="verdict-head"><span class="mark">✓</span>Charter issued and signed</div>
           <div class="verdict-body">
@@ -416,7 +432,7 @@
             </p>
             <pre class="code">${esc(JSON.stringify(c, null, 2))}</pre>
           </div>
-        </div>`;
+        </div>`);
       toast('Charter issued.', 'ok');
       await load();
       $('v-charter').value = c.claims.delegationId;
@@ -457,7 +473,7 @@
     try {
       const res = await api('/api/verify', { method: 'POST', body: { charterId: id } });
       if (!res.ok) {
-        $('verify-result').innerHTML = `
+        setResult('verify-result', `
           <div class="verdict fail">
             <div class="verdict-head"><span class="mark">✕</span>Refused</div>
             <div class="verdict-body">
@@ -465,7 +481,7 @@
               <div style="margin-top:9px">${esc(res.message)}</div>
               ${res.detail ? `<pre class="code" style="margin-top:10px">${esc(JSON.stringify(res.detail, null, 2))}</pre>` : ''}
             </div>
-          </div>`;
+          </div>`);
         return;
       }
       const chain = (res.chain || []).map((cid, i) => `
@@ -473,7 +489,7 @@
           <span class="idx">${i + 1}</span>
           <span>${esc(cid)}</span>
         </div>`).join('');
-      $('verify-result').innerHTML = `
+      setResult('verify-result', `
         <div class="verdict pass">
           <div class="verdict-head"><span class="mark">✓</span>Valid</div>
           <div class="verdict-body">
@@ -486,7 +502,7 @@
             </p>
             <div class="chain-list">${chain}</div>
           </div>
-        </div>`;
+        </div>`);
     } catch (err) {
       toast(`Verify failed: ${err.message}`, 'bad');
     }
@@ -503,7 +519,7 @@
           <td>${r.ok ? '<span class="pill ok">valid</span>' : `<span class="pill bad">${esc(r.error)}</span>`}</td>
           <td class="mono">${esc(r.ok ? (r.chain || []).join(' → ') : r.message)}</td>
         </tr>`).join('');
-      $('verify-result').innerHTML = `
+      setResult('verify-result', `
         <div class="verdict ${res.invalid ? 'fail' : 'pass'}">
           <div class="verdict-head"><span class="mark">${res.invalid ? '!' : '✓'}</span>
             ${esc(res.valid)} of ${esc(res.checked)} charters valid${res.invalid ? ` — ${esc(res.invalid)} invalid` : ''}
@@ -514,7 +530,7 @@
             <thead><tr><th>Delegation</th><th>Result</th><th>Detail</th></tr></thead>
             <tbody>${rows || '<tr class="empty-row"><td colspan="3">No charters.</td></tr>'}</tbody>
           </table>
-        </div>`;
+        </div>`);
     } catch (err) {
       toast(`Audit failed: ${err.message}`, 'bad');
     }
@@ -543,7 +559,7 @@
     try {
       const res = await api('/api/check', { method: 'POST', body: payload });
       if (res.ok) {
-        $('simulate-result').innerHTML = `
+        setResult('simulate-result', `
           <div class="verdict pass">
             <div class="verdict-head"><span class="mark">✓</span>Allowed</div>
             <div class="verdict-body">
@@ -556,9 +572,9 @@
                 and the whole delegation chain verifies.
               </p>
             </div>
-          </div>`;
+          </div>`);
       } else {
-        $('simulate-result').innerHTML = `
+        setResult('simulate-result', `
           <div class="verdict fail">
             <div class="verdict-head"><span class="mark">✕</span>Refused</div>
             <div class="verdict-body">
@@ -566,7 +582,7 @@
               <div style="margin-top:9px">${esc(res.message)}</div>
               ${res.detail ? `<pre class="code" style="margin-top:10px">${esc(JSON.stringify(res.detail, null, 2))}</pre>` : ''}
             </div>
-          </div>`;
+          </div>`);
       }
     } catch (err) {
       toast(`Check failed: ${err.message}`, 'bad');

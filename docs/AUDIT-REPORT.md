@@ -47,7 +47,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 
 | Surface | Method | Result |
 |---|---|---|
-| Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **89/89 pass** across 7 files — 60 pre-existing + 20 security regressions + 9 CLI regressions |
+| Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **95/95 pass** across 8 files — 60 pre-existing + 20 security regressions + 9 CLI regressions + 6 renderer regressions |
 | End-to-end demo | `node examples/demo.js` | **Pass** — issue → call → refuse → holder-binding → revocation |
 | HTTP service | `node service/smoke.mjs` against a live server | **75/75 pass** |
 | Service integrity | `node service/integrity-probe.mjs` — issue → persist → verify → authorise → refuse → revoke → audit | **14/14 pass** |
@@ -55,20 +55,22 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Single-instance lock | `node service/lock.test.mjs` — contention, stale takeover, corrupt-lock recovery | **26/26 pass** (§4.3) |
 | Operator UI | driven in real Chromium: issued a charter, ran allowed + refused calls, verified, audited, revoked | **Pass** |
 | Operator UI, in Mosaic | mounted as add-on #18 in the live Mosaic app; the renderer ran inside `mosaic-addon://charter` with live service data | **Pass** — see §4.1 |
+| Operator UI, end-to-end in the live app | `node addon/vault/verify-live-ui.mjs` — clicks Issue in the real webview, proves the ledger grew by exactly one, then drives the real simulation panel for an allowed and a refused call | **12/12 pass** — see §4.1 and D37–D38 |
 | Generated artwork | loaded and painted inside the live Mosaic webview | **Pass** — 14/14 checks (§4.2) |
 | Packaging | `npm pack` → clean-project install → import → CLI | **Pass** |
 | Mosaic install | add-on registered (backup written); MCP registered as 17th plugin | **Pass**, 16 pre-existing plugins preserved |
 | Mosaic restart | app closed over CDP and relaunched with its original flags; add-on registry re-read from disk | **Pass** — add-on and MCP both live after restart |
 | Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks, 8 topics |
 | Independent exploit proofs | a proof script run against an isolated service instance (its own port, its own data directory), outside the repository | **22/22 pass** — every finding of the second independent audit re-proven closed |
-| CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green, most recently in run `49442135332` (the commit that fixes D12–D27; it includes the single-instance refusal step, §4.3); earlier green runs `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`. The macOS jobs are **intermittently cancelled by the runner** in other runs — a cancelled job has *no steps at all*, which is what distinguishes runner contention from a test failure. See §10 |
+| CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green, most recently in run `49446944515` (the commit that fixes D28–D36 and adds the trust anchor); earlier green runs `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`, `49442135332`, `49442598663`. The macOS jobs are **intermittently cancelled by the runner** in other runs — a cancelled job has *no steps at all*, which is what distinguishes runner contention from a test failure. See §10 |
 
-**Defects found and fixed: 36.** All are listed in §5 with root cause and regression coverage.
+**Defects found and fixed: 38.** All are listed in §5 with root cause and regression coverage.
 
 - **D1–D11** were found by this audit against a 60/60 green suite.
 - **D12–D27** came from the **first independent read-only audit** by a separate agent. Fifteen of them were reported as findings **C1–C15**; every one was independently reproduced with a proof script *before* anything was changed, and re-proven closed afterwards (§5, "How the independent audit was run").
 - **D28–D36** came from the **second independent read-only audit**, which targeted the service, MCP server, installer and renderer rather than the library. It reported eight findings (**F1–F8**); **three of them (F2, F4, F6) were already closed** by D14, D15 and D17, and the other five were reproduced and fixed — together with four further defects the reproductions exposed (D31–D34). All nine are proven closed by a 22-check exploit script run against an isolated service instance.
-- Six of D1–D11, **all sixteen** of D12–D27 and **all nine** of D28–D36 would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
+- **D37–D38** came from the **live end-to-end UI pass** — driving the real renderer inside the running Mosaic app and clicking the real buttons. D37 was a presentation defect in the renderer (a rendered verdict kept its empty-state class). D38 was a verification gap: Mosaic serves an *installed copy* of a `dev` add-on, so a patched renderer can sit in the repository while the app keeps serving the old one.
+- Six of D1–D11, **all sixteen** of D12–D27, **all nine** of D28–D36 and **both** of D37–D38 would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
 
 **Outstanding risk (not a defect, a deployment constraint):** the service binds `127.0.0.1:4520` and holds the issuer private key. It must not be exposed off-loopback without authentication. See §6.
 
@@ -191,6 +193,9 @@ The tools that do this are committed, not scratch scripts:
 | `addon/vault/verify-addon-mount.mjs` | Prove registered → tab → activated → mounted, in that order |
 | `addon/vault/select-charter-tab.mjs` | Click the tab the way a user would, then prove the renderer inside it really ran |
 | `addon/vault/verify-mcp-and-shot.mjs` | Prove the MCP server reconnected, and capture the tab |
+| `addon/vault/verify-live-ui.mjs` | Drive the **real** UI: click Issue in the live webview, prove the ledger grew by exactly one, then read the verdict from the real simulation panel for an allowed and a refused call |
+
+**Mosaic serves an installed copy, not your working tree.** A `dev` add-on is copied into `%APPDATA%\mosaic-companion\addons\<id>` and the registry points at *that*. A renderer edit in the repository therefore does **not** reach the running app until `node addon/scripts/install-addon.js` is re-run and the tab is reloaded. This is the D38 verification gap: the live UI verifier now checks the served script for the current markers first, so a stale copy fails with a clear message instead of a confusing verdict failure.
 
 ### 4.2 The generated artwork, in the live webview
 
@@ -708,6 +713,40 @@ The verification clock allowed 30 seconds of skew. The service issues *and* veri
 **Fix.** The service's allowance is 5 seconds — enough to absorb jitter, short enough that the stated expiry is close to the real one. The library default is unchanged for callers verifying foreign charters.
 
 **Proven by:** `service/smoke.mjs` — *an expired charter does not verify* (a one-second charter, verified after the skew window).
+
+---
+
+### D37 — A rendered verdict kept the panel's empty-state class *(medium)*
+**Severity: medium. Component: `addon/mosaic-addon/charter/renderer/app.js`.**
+
+The three result panels — `#issue-result`, `#verify-result`, `#simulate-result` — are created with the class `result-empty`, which paints a dashed border, faint centred placeholder text and 26 px of padding. Every verdict path assigned `innerHTML` directly and **never removed that class**. Two things followed:
+
+- the verdict was rendered inside a container still styled as an empty placeholder, so the dashed "nothing here" frame stayed visible around a real result;
+- the panel still *reported itself* as empty to anything inspecting the DOM — which is exactly how the live UI verifier first noticed the problem, when it waited for a panel to stop being empty while the correct verdict was already on screen.
+
+This was invisible to the unit suite and to the API-level verifiers: the behaviour was correct, only the presentation was wrong. It was found by driving the **live webview** and clicking the real buttons.
+
+**Fix.** A single `setResult(id, html)` helper now owns every result panel: it resets the panel's class to `result` (a real, styled state with no dashed frame) and then writes the HTML. All seven verdict paths go through it, and the reset paths still write `result-empty` deliberately.
+
+**Proven by:** `test/renderer.test.js` (source-level guard: the helper exists, it clears the class, and no panel assigns `innerHTML` directly) and `addon/vault/verify-live-ui.mjs` (live proof: the panel stops being empty the moment a verdict lands).
+
+---
+
+### D38 — The live app served a stale copy of the renderer *(high, verification gap)*
+**Severity: high as a verification gap. Component: `addon/scripts/install-addon.js`, Mosaic's `dev` add-on source.**
+
+Mosaic does not serve a `dev` add-on from the directory you develop in. It serves an **installed copy** at `%APPDATA%\mosaic-companion\addons\<id>`, and the registry points at that copy. This had been handled correctly for the *first* renderer change — the installer was re-run, so the live app matched the repository — but it was not a documented, enforced invariant, and it silently failed the second time:
+
+- the repository's renderer was patched to send `costCurrency`;
+- the installer was **not** re-run;
+- the live app therefore served the previous `app.js`;
+- every live check that depended on the currency rule failed, against code that was already correct on disk.
+
+The failure was *not* a product bug: the service was new, the repository was new, and only the served file was old. But it is exactly the kind of gap that turns "the fix works" into "the fix works, in a copy of the fix, somewhere else".
+
+**Fix.** The rule is now stated where it will be read: the installer prints where it installed to, the live UI verifier's header warns that it tests the **installed** copy and that the installer must be re-run after any renderer edit, and the live verifier **proves** it is testing current code by checking that the served script contains the current markers before it runs its assertions.
+
+**Proven by:** `addon/vault/verify-live-ui.mjs` — the check *served renderer carries the currency fix* fails loudly if the installed copy is stale, rather than reporting a confusing verdict failure.
 
 ---
 

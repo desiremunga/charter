@@ -79,7 +79,7 @@ Attestor is execution evidence. Charter is authority evidence.
 
 ```bash
 cd charter
-npm test          # 60 tests
+npm test          # 95 tests
 node examples/demo.js
 ```
 
@@ -167,6 +167,38 @@ await client.callAim({ slot: 0, actionPath: 'mail/envelope', payload: { bucket: 
 
 ---
 
+## The Mosaic add-on
+
+Charter ships as a Mosaic tab: a glassmorphic operator dashboard with six
+views (Dashboard, Issue, Verify, Simulate, Delegate, Audit) over the live
+local service, plus an eight-tool MCP server so the agent can issue, verify,
+delegate and revoke through the same policy engine.
+
+```bash
+npm run serve          # the local authority service on 127.0.0.1:4520
+npm run addon:install  # register the add-on (backs up addon-state.json)
+npm run mcp:setup      # register the MCP plugin (backs up mcp-plugins.json)
+```
+
+Then restart Mosaic (`npm run mosaic:restart`) so the app re-reads its
+add-on registry from disk, and prove it end to end:
+
+```bash
+npm run mosaic:verify    # registered -> tabbed -> activated -> mounted
+npm run mosaic:artwork   # the generated artwork loads and paints in the webview
+npm run mosaic:live-ui   # click Issue in the REAL webview, prove the ledger grew,
+                         # then read an allowed and a refused verdict
+```
+
+> **Mosaic serves an installed copy, not your working tree.** A `dev` add-on
+> is copied into `%APPDATA%\mosaic-companion\addons\<id>` and the app serves
+> *that*. After editing the renderer, run `npm run addon:install` again and
+> reload the Charter tab — otherwise the app keeps running the old code
+> while the repository holds the new code. `npm run mosaic:live-ui` checks
+> which copy it is testing and fails loudly if it is stale.
+
+---
+
 ## The wire format
 
 Two headers ride along with an AIM Protocol V2 call:
@@ -233,7 +265,7 @@ mcp://tool/*#POST                any tool, POST only
 
 ## Security properties
 
-Verified by the test suite (**89 tests across 7 files, all passing** — 60 original, 20 security regressions from the first independent audit, 9 CLI regressions):
+Verified by the test suite (**95 tests across 8 files, all passing** — 60 original, 20 security regressions from the first independent audit, 9 CLI regressions, 6 renderer regressions):
 
 | Property | Enforced by |
 |---|---|
@@ -352,12 +384,12 @@ src/
     keccak.js         Keccak-256 (vendored from HyperMail)
 bin/charter.js        CLI: issue | verify | scope | revoke | demo
 examples/demo.js      the full story, end to end
-test/                 60 tests, run via test/run.js
+test/                 95 tests across 8 files, run via test/run.js
 service/              the local Charter service (HTTP API + operator UI host)
   lib/engine.js       the single policy engine - one implementation of the rules
   lib/store.js        atomic persistence; the issuer key lives here
   lib/lock.js         the single-instance store lock - one service, one trust anchor
-  smoke.mjs           54 assertions against a live server
+  smoke.mjs           75 assertions against a live server
   integrity-probe.mjs 14 assertions across one charter's whole lifecycle
   lock.test.mjs       26 assertions on the single-instance store lock
 addon/

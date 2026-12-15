@@ -45,6 +45,7 @@
     "mosaic:restart": "node addon/vault/restart-mosaic.mjs",
     "mosaic:verify": "node addon/vault/verify-addon-mount.mjs",
     "mosaic:artwork": "node addon/vault/verify-artwork.mjs",
+    "mosaic:live-ui": "node addon/vault/verify-live-ui.mjs",
     "backgrounds": "python scripts/make-backgrounds.py"
   },
   "keywords": [

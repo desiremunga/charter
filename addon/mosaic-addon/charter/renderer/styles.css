@@ -712,6 +712,13 @@ td.mono, .mono {
   text-align: center;
 }
 
+/* A panel that now carries a verdict: no dashed placeholder border, but it
+   keeps breathing room so the verdict does not sit flush against the card. */
+.result {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+}
+
 .verdict {
   border-radius: var(--radius-sm);
   border: 1px solid var(--edge);
