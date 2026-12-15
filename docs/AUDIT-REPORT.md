@@ -52,7 +52,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | HTTP service | `node service/smoke.mjs` against a live server | **75/75 pass** |
 | Service integrity | `node service/integrity-probe.mjs` — issue → persist → verify → authorise → refuse → revoke → audit | **14/14 pass** |
 | MCP server | `node addon/mcp/test.mjs` — real stdio JSON-RPC handshake, every tool invoked | **37/37 pass** |
-| Single-instance lock | `node service/lock.test.mjs` — contention, stale takeover, corrupt-lock recovery | **26/26 pass** (§4.3) |
+| Single-instance lock | `node service/lock.test.mjs` — contention, stale takeover, corrupt-lock recovery | **26/26 pass** (§4.4) |
 | Operator UI | driven in real Chromium: issued a charter, ran allowed + refused calls, verified, audited, revoked | **Pass** |
 | Operator UI, in Mosaic | mounted as add-on #18 in the live Mosaic app; the renderer ran inside `mosaic-addon://charter` with live service data | **Pass** — see §4.1 |
 | Operator UI, end-to-end in the live app | `node addon/vault/verify-live-ui.mjs` — clicks Issue in the real webview, proves the ledger grew by exactly one, then drives the real simulation panel for an allowed and a refused call | **12/12 pass** — see §4.1 and D37–D38 |
@@ -230,7 +230,7 @@ The "no background paints the same artwork twice" check counts **layers**, not `
 
 ---
 
-### 4.4 The service is installed, not just run
+### 4.3 The service is installed, not just run
 
 A service that only exists inside a terminal session is not a product. The
 Mosaic add-on's tab expects the authority service to be listening every time
@@ -277,7 +277,7 @@ launcher that starts nothing and reports success is worse than one that
 fails loudly, so the installer's final step is a **health check**, and a
 failure prints where to look.
 
-### 4.3 One service, one authority plane
+### 4.4 One service, one authority plane
 
 The service is the trust anchor: it holds the issuer private key and mints delegatee keys. The invariant that follows is not "the service is up" but **"exactly one service owns this data directory"**.
 
@@ -513,7 +513,7 @@ It does not say *another Charter service is already running*. It does not name t
 
 3. **The port, the issuer DID and the pid are printed on every start**, so a second instance is visible in the log of the first.
 
-**Found by:** enumerating `node.exe` processes and their listening sockets rather than trusting the port that was expected to work. The check that would have caught this — *"is there exactly one Charter service, and is it the one holding the expected port?"* — is now a permanent CI step, and the lock semantics have their own regression suite (§4.3).
+**Found by:** enumerating `node.exe` processes and their listening sockets rather than trusting the port that was expected to work. The check that would have caught this — *"is there exactly one Charter service, and is it the one holding the expected port?"* — is now a permanent CI step, and the lock semantics have their own regression suite (§4.4).
 
 ### D12 — The signed issuer was never bound to the claimed issuer *(critical)*
 **Severity: critical. Component: `src/charter.js` — `verifySignature()`.**
