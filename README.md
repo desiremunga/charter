@@ -180,6 +180,23 @@ npm run addon:install  # register the add-on (backs up addon-state.json)
 npm run mcp:setup      # register the MCP plugin (backs up mcp-plugins.json)
 ```
 
+To make the service **durable** — started at every logon, hidden, and
+restarted if it dies — install it as a scheduled task:
+
+```bash
+node scripts/install-service.mjs        # registers "Charter API" + a watchdog
+node scripts/install-service.mjs --uninstall
+```
+
+The launcher goes through `wscript.exe` so the service owns no console: a
+console app started from an interactive shell dies with that shell
+(`CTRL_CLOSE_EVENT`, 0xC000013A), so a task that "worked while you watched
+it" is dead the moment the window closes. The service runs with no console
+of its own, logs to `data/service.log`, and a **watchdog** task re-checks it
+every five minutes and restarts it if it stops answering. The watchdog only
+kills a process it can positively identify as ours, using the store lock's
+pid — it never kills "whatever is on the port".
+
 Then restart Mosaic (`npm run mosaic:restart`) so the app re-reads its
 add-on registry from disk, and prove it end to end:
 
@@ -396,6 +413,10 @@ addon/
   mosaic-addon/charter/  the Mosaic add-on (renderer + generated artwork)
   mcp/                the MCP server and its stdio conformance test
 scripts/make-backgrounds.py  regenerates the artwork (PNG + WebP)
+  charter-service.vbs          the detached launcher (wscript -> .bat)
+  charter-service.bat          the actual command line
+  charter-watchdog.mjs         restarts the service if it stops answering
+  install-service.mjs          registers the scheduled tasks
 ```
 
 ### One service, one authority plane

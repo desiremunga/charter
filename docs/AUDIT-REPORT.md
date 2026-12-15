@@ -230,6 +230,53 @@ The "no background paints the same artwork twice" check counts **layers**, not `
 
 ---
 
+### 4.4 The service is installed, not just run
+
+A service that only exists inside a terminal session is not a product. The
+Mosaic add-on's tab expects the authority service to be listening every time
+it is clicked — including after a reboot, and including after the terminal
+that started it has been closed.
+
+Charter is therefore installed the same way the other local services on this
+machine are:
+
+| Piece | What it does |
+|---|---|
+| `scripts/charter-service.bat` | the actual command line, with the log redirected to `data/service.log` |
+| `scripts/charter-service.vbs` | launches it through `wscript.exe` with **no console of its own** |
+| `scripts/charter-watchdog.mjs` | re-checks every five minutes and restarts it if it stops answering |
+| `scripts/install-service.mjs` | registers the `Charter API` and `Charter API Watchdog` tasks (PowerShell, not `schtasks`, which needs elevation) |
+
+**Why `wscript.exe` and not `node.exe` directly.** A console app started
+from an interactive shell dies with that shell: the OS sends
+`CTRL_CLOSE_EVENT` and the process exits with `STATUS_CONTROL_C_EXIT`
+(0xC000013A). A task that "worked while you watched it" is dead the moment
+the window closes. The `.vbs` gives the process no console, and the process
+tree proves it — `node.exe` → `cmd.exe` → *no parent*.
+
+**The watchdog kills only what it can identify.** It distinguishes a closed
+port (the process is gone → start it) from an open-but-unhealthy port (the
+process is wedged → terminate it and restart). To terminate, it requires
+the store lock's pid and the socket's owner pid to **agree**; if they
+disagree it reports and stops. A watchdog that kills "whatever is on the
+port" is a liability.
+
+**Proven by:** the service was killed and the watchdog brought it back with
+the same issuer DID and the same 102 charters, and the process tree showed
+it detached. The scheduled task path was proven separately: the service was
+stopped, `install-service.mjs` was run, and the service came up with
+`LastTaskResult: 0` and a healthy `/api/health`.
+
+**A quoting mistake here fails silently.** The first launcher put the whole
+command line in the `.vbs`, with the nested quote escaping that
+`WScript.Shell.Run` → `cmd.exe` needs for a path containing spaces. It was
+wrong, and the symptom was the worst kind: the scheduled task reported
+**success** and nothing started. The command line now lives in a `.bat`,
+which has one level of quoting and is readable. The lesson generalises: a
+launcher that starts nothing and reports success is worse than one that
+fails loudly, so the installer's final step is a **health check**, and a
+failure prints where to look.
+
 ### 4.3 One service, one authority plane
 
 The service is the trust anchor: it holds the issuer private key and mints delegatee keys. The invariant that follows is not "the service is up" but **"exactly one service owns this data directory"**.
