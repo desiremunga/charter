@@ -35,6 +35,7 @@
     "serve": "node service/server.js",
     "smoke": "node service/smoke.mjs",
     "probe": "node service/integrity-probe.mjs",
+    "lock:test": "node service/lock.test.mjs",
     "mcp": "node addon/mcp/server.js",
     "test:mcp": "node addon/mcp/test.mjs",
     "addon:install": "node addon/scripts/install-addon.js",

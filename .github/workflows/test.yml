@@ -49,6 +49,21 @@ jobs:
         run: node service/smoke.mjs
       - name: Run the service integrity probe
         run: node service/integrity-probe.mjs
+      - name: Run the single-instance lock regression suite
+        run: node service/lock.test.mjs
+      - name: Prove a second instance refuses to share the data directory
+        run: |
+          set -euo pipefail
+          # The service holds the issuer key. Two instances over one data
+          # directory are two authority planes over one set of files, so the
+          # second launch must refuse - in words, not in a stack trace.
+          if node service/server.js > /tmp/charter-second.log 2>&1; then
+            echo "a second instance started; it must not have"; exit 1
+          fi
+          grep -q "REFUSING TO START" /tmp/charter-second.log || {
+            echo "the refusal was not explicit:"; cat /tmp/charter-second.log; exit 1;
+          }
+          cat /tmp/charter-second.log
       - name: Install the add-on dependencies
         working-directory: addon
         run: npm install --no-audit --no-fund

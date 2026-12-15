@@ -305,13 +305,32 @@ test/                 60 tests, run via test/run.js
 service/              the local Charter service (HTTP API + operator UI host)
   lib/engine.js       the single policy engine - one implementation of the rules
   lib/store.js        atomic persistence; the issuer key lives here
+  lib/lock.js         the single-instance store lock - one service, one trust anchor
   smoke.mjs           54 assertions against a live server
   integrity-probe.mjs 14 assertions across one charter's whole lifecycle
+  lock.test.mjs       26 assertions on the single-instance store lock
 addon/
   mosaic-addon/charter/  the Mosaic add-on (renderer + generated artwork)
   mcp/                the MCP server and its stdio conformance test
 scripts/make-backgrounds.py  regenerates the artwork (PNG + WebP)
 ```
+
+### One service, one authority plane
+
+The service is the trust anchor: it holds the issuer private key and mints
+delegatee keys. So exactly one instance may own a data directory. The service
+enforces that with a store lock (`data/service.lock.json`) and says so in
+words rather than failing with a socket error:
+
+```
+[charter] REFUSING TO START: another Charter service already owns this data
+directory (pid 6156, port 4520, issuer did:key:z6MkuoaBN...). Stop it first, or
+point this one at a different directory.
+```
+
+A lock whose process is gone is treated as stale and taken over, so a killed
+service cannot leave the product unable to start. `npm run lock:test` pins the
+semantics.
 
 ---
 

@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 
 import * as engine from './lib/engine.js';
 import { listAudit, listCharters, listRevocations, dataDir } from './lib/store.js';
+import { acquireStoreLock } from './lib/lock.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -350,16 +351,56 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+/**
+ * Refuse to start when another live instance already owns this data
+ * directory.
+ *
+ * The service is an authority broker: it holds the issuer key and mints
+ * delegatee keys. Two instances over one data directory are two different
+ * authority planes over the same files, and nothing on the wire says which
+ * one is answering. Saying so plainly is the difference between a five
+ * second fix and an afternoon of chasing a phantom.
+ */
+const lock = acquireStoreLock(dataDir(), {
+  port: PORT,
+  issuerDid: engine.inventory().issuerDid,
+});
+if (!lock.ok) {
+  console.error(`[charter] REFUSING TO START: ${lock.reason}`);
+  process.exit(1);
+}
+
+/**
+ * A port that is already in use is the same failure wearing a different
+ * hat, and the raw Node stack trace does not say so. Say it in words.
+ */
+server.on('error', (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    console.error(
+      `[charter] REFUSING TO START: ${HOST}:${PORT} is already in use. ` +
+      `Another service is already listening there - stop it, or start this ` +
+      `one with a different CHARTER_PORT.`,
+    );
+    lock.release();
+    process.exit(1);
+  }
+  console.error('[charter] server error:', err && err.message);
+  lock.release();
+  process.exit(1);
+});
+
 server.listen(PORT, HOST, () => {
   const inv = engine.inventory();
   console.log(`[charter] API listening on http://${HOST}:${PORT}`);
   console.log(`[charter] data dir: ${dataDir()}`);
   console.log(`[charter] issuer: ${inv.issuerDid}`);
   console.log(`[charter] charters: ${inv.total} (active ${inv.active}, revoked ${inv.revoked})`);
+  console.log(`[charter] lock: pid ${lock.holder.pid} holds this store`);
 });
 
 function shutdown(signal) {
   console.log(`[charter] ${signal} received, shutting down`);
+  lock.release();
   server.close(() => process.exit(0));
   // Do not hang forever on a stuck connection.
   setTimeout(() => process.exit(0), 3000).unref();

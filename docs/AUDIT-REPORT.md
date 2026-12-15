@@ -51,7 +51,8 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | End-to-end demo | `node examples/demo.js` | **Pass** — issue → call → refuse → holder-binding → revocation |
 | HTTP service | `node service/smoke.mjs` against a live server | **54/54 pass** |
 | Service integrity | `node service/integrity-probe.mjs` — issue → persist → verify → authorise → refuse → revoke → audit | **14/14 pass** |
-| MCP server | `node addon/mcp/test.mjs` — real stdio JSON-RPC handshake, every tool invoked | **33/33 pass** |
+| MCP server | `node addon/mcp/test.mjs` — real stdio JSON-RPC handshake, every tool invoked | **36/36 pass** |
+| Single-instance lock | `node service/lock.test.mjs` — contention, stale takeover, corrupt-lock recovery | **26/26 pass** (§4.3) |
 | Operator UI | driven in real Chromium: issued a charter, ran allowed + refused calls, verified, audited, revoked | **Pass** |
 | Operator UI, in Mosaic | mounted as add-on #18 in the live Mosaic app; the renderer ran inside `mosaic-addon://charter` with live service data | **Pass** — see §4.1 |
 | Generated artwork | loaded and painted inside the live Mosaic webview | **Pass** — 14/14 checks (§4.2) |
@@ -61,7 +62,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks, 8 topics |
 | CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green in runs `49416229431`, `49421162397`, `49421421716`, `49422462512` and `49430241161`; the macOS jobs are **intermittently cancelled** by the runner in other runs (not test failures) — see §10 |
 
-**Defects found and fixed during this audit: 10.** All are listed in §5 with root cause and regression coverage. Five of them were found *by this audit*, not by the existing test suite — which is itself a finding (§7).
+**Defects found and fixed during this audit: 11.** All are listed in §5 with root cause and regression coverage. Six of them were found *by this audit*, not by the existing test suite — which is itself a finding (§8).
 
 **Outstanding risk (not a defect, a deployment constraint):** the service binds `127.0.0.1:4520` and holds the issuer private key. It must not be exposed off-loopback without authentication. See §6.
 
@@ -216,6 +217,54 @@ The "no background paints the same artwork twice" check counts **layers**, not `
 
 ---
 
+### 4.3 One service, one authority plane
+
+The service is the trust anchor: it holds the issuer private key and mints delegatee keys. The invariant that follows is not "the service is up" but **"exactly one service owns this data directory"**.
+
+That invariant is now enforced rather than assumed.
+
+**The lock.** `data/service.lock.json` records `{ pid, port, issuerDid, startedAt }`. On start the service tries to take it:
+
+| State of the lock | Behaviour |
+|---|---|
+| No lock file | First run — acquire it. |
+| Held by a **live** foreign pid | **Refuse to start**, naming the holder's pid, port and issuer DID. |
+| Held by a **dead** pid | Stale — take it over. A `SIGKILL`ed service must not brick the product. |
+| Unparseable | Treat as stale — a corrupt lock must not brick the product either. |
+| Held by **our own** pid | Re-acquire — this process is the owner. |
+
+**The refusal is a sentence, not a stack trace.** The difference matters operationally:
+
+```
+[charter] REFUSING TO START: another Charter service already owns this data
+directory (pid 6156, port 4520, issuer did:key:z6MkuoaBN...). Stop it first, or
+point this one at a different directory.
+```
+
+versus
+
+```
+Error: listen EADDRINUSE: address already in use 127.0.0.1:4520
+```
+
+The first tells an operator what to do and who is in the way. The second tells them a syscall failed.
+
+**Port exhaustion gets the same treatment.** A taken `HOST:PORT` is refused in words, with the `CHARTER_PORT` hint.
+
+**Identity is printed on every start**, so a second instance is visible in the first instance's log:
+
+```
+[charter] API listening on http://127.0.0.1:4520
+[charter] data dir: C:\Users\User\charter\data
+[charter] issuer: did:key:z6MkuoaBN6ZFkkT2dz2RGP73Hyfstw41Y4eUN4gpZw1rh8GV
+[charter] charters: 24 (active 5, revoked 19)
+[charter] lock: pid 6156 holds this store
+```
+
+**Coverage.** `service/lock.test.mjs` (26 checks) pins the lock semantics: pid liveness, acquisition, refusal against a *foreign live* process, stale takeover, corrupt-lock recovery, idempotent release. CI additionally starts a second instance against the running service and asserts that it exits non-zero **and** prints `REFUSING TO START`.
+
+> A note on how the refusal test was written, because the first version of it proved nothing: it used `process.pid` as the holder. The lock deliberately exempts your own pid, so the test was exercising the *re-acquire* path and would have passed even if the refusal had been deleted. The holder now is a genuinely foreign live process, spawned for the test.
+
 ## 5. Defects found and fixed
 
 Eight defects were found during this audit. All are fixed, and all carry regression coverage.
@@ -364,6 +413,48 @@ background-image:
 
 ---
 
+### D11 — Two authority planes were running over one product, and nothing said so
+
+**Severity: high (authority-plane integrity). Component: `service/server.js`, `service/lib/lock.js`.**
+
+This one was not found by reading code. It was found by noticing that **three** `node service/server.js` processes were alive when exactly one should have been.
+
+The healthy instance held port 4520. The other two held **4521** and **4522** — and they were not harmless duplicates:
+
+- The 4521 instance ran from an older build and used a **different issuer key**: `did:key:z6MktA7TdQH4GtKaTctn5vA8kV68gq8cQ2vkiCwkt95ixgDe`, against the live instance's `did:key:z6MkuoaBN6ZFkkT2dz2RGP73Hyfstw41Y4eUN4gpZw1rh8GV`.
+- It held **45 Charters of its own** — a second policy plane with a second trust anchor, running **pre-D9**, i.e. with the identifier-resolution defect still live.
+- Nothing in the repository, the add-on config, or the Mosaic MCP registration referenced port 4521. Every check in this audit — Vault, MCP, the renderer, the service suite — talks to 4520, so every check passed while a shadow authority plane sat beside it.
+
+The service is an **authority broker**: it holds the issuer private key and mints delegatee keys. Two instances over one data directory are not "the same service twice". They are two different authority planes over the same files, and the operator has no way to tell which one is answering.
+
+**The root cause was worse than a missing lock.** The first instinct — "crash on `EADDRINUSE`" — is what the code did, and it is not a fix. The Node stack trace reads:
+
+```
+Error: listen EADDRINUSE: address already in use 127.0.0.1:4520
+```
+
+It does not say *another Charter service is already running*. It does not name the holder. An operator reading that learns nothing, so the next launch fails identically and the next orphan appears. The crash prevented the second instance from binding 4520 — but the orphans were on 4521 and 4522, so whatever had produced them was not this code path at all. **The current source fails loudly and takes no other port** (verified directly), which means the orphans came from a superseded build and the *silent* part of the defect was elsewhere: nothing in the product ever told the operator "you have two services".
+
+**Fix.** Three layers.
+
+1. **A store lock.** The service writes `data/service.lock.json` — pid, port, issuer DID, start time — and refuses to start when another *live* process already holds it. The message names the holder:
+
+   ```
+   [charter] REFUSING TO START: another Charter service already owns this data
+   directory (pid 6156, port 4520, issuer did:key:z6MkuoaBN...). Stop it first,
+   or point this one at a different directory.
+   ```
+
+   A lock whose pid is gone is treated as stale and taken over, so a `SIGKILL`ed service cannot leave the product permanently unable to start.
+
+2. **`EADDRINUSE` explained in words**, not as a stack trace, with the `CHARTER_PORT` hint.
+
+3. **The port, the issuer DID and the pid are printed on every start**, so a second instance is visible in the log of the first.
+
+**Found by:** enumerating `node.exe` processes and their listening sockets rather than trusting the port that was expected to work. The check that would have caught this — *"is there exactly one Charter service, and is it the one holding the expected port?"* — is now a permanent CI step, and the lock semantics have their own regression suite (§4.3).
+
+---
+
 ## 6. Risk register
 
 | Risk | Severity | Status | Note |
@@ -434,7 +525,7 @@ Both agents that already carry a `boxAccess` list were granted the box: `agent-l
 
 ## 8. Findings about the test strategy
 
-**The unit suite alone was not sufficient, and the audit proved it.** Five of the ten defects (D1, D2, D3, D9, D10) would have shipped with a green unit suite. They were caught because the audit added conformance layers that exercise the *whole* system the way a user does:
+**The unit suite alone was not sufficient, and the audit proved it.** Six of the eleven defects (D1, D2, D3, D9, D10, D11) would have shipped with a green unit suite. They were caught because the audit added conformance layers that exercise the *whole* system the way a user does:
 
 1. **`service/smoke.mjs` — 54 assertions** against a live HTTP server: real issuance, real delegation chains, real attenuation refusals, real revocation, real CORS enforcement, real static-file containment, real audit-trail content, and the full identifier-alias matrix.
 2. **`service/integrity-probe.mjs` — 14 assertions** that walk a single charter through the whole lifecycle over HTTP — issue → persist → verify → authorise → refuse → revoke → audit — and then find that charter again *by the identifier the ledger displays*. This layer caught D9.
@@ -466,10 +557,11 @@ npm run demo
 npm run serve            # 127.0.0.1:4520
 npm run smoke            # 54/54 against the running service
 npm run probe            # 14/14 — full lifecycle over HTTP, then find it by the displayed id
+npm run lock:test        # 26/26 — single-instance lock: contention, stale takeover, recovery
 
 # MCP (needs the service running)
 cd addon && npm install && cd ..
-npm run test:mcp         # 33/33
+npm run test:mcp         # 36/36
 
 # Mosaic integration
 npm run addon:install    # registers the add-on, backs up addon-state.json
