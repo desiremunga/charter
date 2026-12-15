@@ -1212,6 +1212,28 @@ recording, because the first three look reasonable and are not:
    cannot fail another, so the release gate stays green while the macOS
    outcome stays completely visible.
 
+The eviction window was then MEASURED rather than assumed, because the
+distinction matters. A macOS job that never receives a runner is cancelled
+by the platform after about **15 minutes** — measured twice, at 15m10s and
+at 15m03s — with zero steps executed and no runner name. Raising the job's
+own `timeout-minutes` from 15 to 45 did **not** extend that window: the
+eviction still happened at the 15-minute mark, which shows the limit is
+platform-side and not controlled by the job. `timeout-minutes` only bounds
+a job that has actually started.
+
+The setting that does help is `max-parallel: 1` on the macOS matrix, which
+now sits in the `macos` workflow: the two Node versions take turns instead
+of queueing against each other for the same scarce runner. In the run
+`49644314386` the second job picked up a runner **16 seconds** after the
+first was evicted. The other half of the answer is the retry: an evicted
+job re-queues with a fresh 15-minute window, and a re-queue that lands
+while a runner is free runs the entire suite — which is how the 2/2 run
+`49606630923` was obtained.
+
+So the arrangement that works is: take turns, and re-queue what was
+evicted. Both are recorded here so the behaviour can be reproduced and
+challenged.
+
 The runner images were then probed directly, one workflow dispatched against
 each, and the result was decisive: on this account `macos-14` and `macos-15`
 were **both** evicted with zero steps executed, while `macos-latest` is
