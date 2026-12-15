@@ -173,15 +173,53 @@ function assertTrustedIssuer(charter) {
 }
 
 /**
+ * The context a whole batch of charters is summarised against.
+ *
+ * `summarise()` used to re-read the ENTIRE store - the charter file and the
+ * revocation file - once for every charter it summarised, and then filter
+ * the whole charter file again to count children. For a list of N charters
+ * that is O(N) full file reads per charter, i.e. O(N^2) reads: the service
+ * had 210 charters and `/api/health` - the liveness probe - was taking
+ * 3.8 to 11.2 seconds. The watchdog's 3 second probe timeout was shorter
+ * than that, so the watchdog was guaranteed to time out on a perfectly
+ * healthy service and kill it. That is D41 and D42.
+ *
+ * The context is built ONCE and shared, so a batch of N charters costs one
+ * read of each file and one pass over the rows.
+ *
+ * @returns {{rows: object[], revokedIds: Set<string>, childCounts: Map<string, number>}}
+ */
+export function summariseContext() {
+  const rows = listCharters();
+  const revokedIds = new Set();
+  for (const r of listRevocations()) {
+    const id = r?.record?.delegationId;
+    if (id) revokedIds.add(id);
+  }
+  const childCounts = new Map();
+  for (const r of rows) {
+    const parent = r?.charter?.claims?.parentDelegationId;
+    if (parent) childCounts.set(parent, (childCounts.get(parent) ?? 0) + 1);
+  }
+  return { rows, revokedIds, childCounts };
+}
+
+/**
  * A compact, display-ready view of a charter.
  * The renderer uses this; it deliberately omits nothing that identifies the
  * authority but omits the bulk of the signature bytes.
+ *
+ * @param {object} record - the stored charter record.
+ * @param {object} [ctx] - a context from `summariseContext()`. When it is
+ *   omitted the context is built for this one charter, which is correct but
+ *   O(N) - pass a shared context whenever you are summarising a batch.
  */
-export function summarise(record) {
+export function summarise(record, ctx = null) {
   const c = record?.charter;
   if (!c?.claims) return null;
   const claims = c.claims;
-  const revoked = listRevocations().some((r) => r.record?.delegationId === claims.delegationId);
+  const context = ctx ?? summariseContext();
+  const revoked = context.revokedIds.has(claims.delegationId);
   const now = Math.floor(Date.now() / 1000);
   const expired = claims.expiresAt <= now;
   let status = 'active';
@@ -202,9 +240,7 @@ export function summarise(record) {
     expiresAt: claims.expiresAt,
     expiresInSeconds: claims.expiresAt - now,
     parentDelegationId: claims.parentDelegationId ?? null,
-    childCount: listCharters().filter(
-      (r) => r.charter?.claims?.parentDelegationId === claims.delegationId,
-    ).length,
+    childCount: context.childCounts.get(claims.delegationId) ?? 0,
     status,
     revoked,
     expired,
@@ -685,7 +721,10 @@ export function revoke(args = {}) {
  * Roots are charters with no parent; children hang off their parent.
  */
 export function delegationTree() {
-  const rows = listCharters().map((r) => summarise(r)).filter(Boolean);
+  // One shared context: building one per charter made this O(N^2) over the
+  // whole ledger, and the renderer polls this endpoint every 20 seconds.
+  const ctx = summariseContext();
+  const rows = ctx.rows.map((r) => summarise(r, ctx)).filter(Boolean);
   const byId = new Map(rows.map((r) => [r.delegationId, { ...r, children: [] }]));
   const roots = [];
   for (const node of byId.values()) {
@@ -725,7 +764,8 @@ export function newDelegatee() {
 
 /** A summary of the whole service, for the health endpoint and the UI. */
 export function inventory() {
-  const rows = listCharters().map((r) => summarise(r)).filter(Boolean);
+  const ctx = summariseContext();
+  const rows = ctx.rows.map((r) => summarise(r, ctx)).filter(Boolean);
   const now = Math.floor(Date.now() / 1000);
   return {
     total: rows.length,
@@ -736,6 +776,33 @@ export function inventory() {
     revocations: listRevocations().length,
     issuerDid: loadIssuerKey().did,
     serverTime: now,
+  };
+}
+
+/**
+ * Summarise every stored charter, sharing ONE context.
+ *
+ * The server's `/api/charters` endpoint used to call `summarise()` once per
+ * charter, and each call re-read the whole store. This is the shared-context
+ * version.
+ */
+export function summariseAll() {
+  const ctx = summariseContext();
+  return ctx.rows.map((r) => summarise(r, ctx)).filter(Boolean);
+}
+
+/**
+ * The cheapest useful health counters.
+ *
+ * `/api/health` is the liveness probe. The watchdog, the installer and CI
+ * all poll it, so it must NOT scale with the size of the ledger and must
+ * NOT do per-charter work. It reports the issuer and the number of stored
+ * charters and nothing else; the full breakdown lives on `/api/inventory`.
+ */
+export function healthCounts() {
+  return {
+    issuerDid: loadIssuerKey().did,
+    total: listCharters().length,
   };
 }
 

@@ -12,12 +12,24 @@
  * It distinguishes failure modes that need OPPOSITE responses:
  *
  *   - the port is CLOSED            -> the process is gone. Start it.
- *   - the port is OPEN but unhealthy -> the process is alive but wedged.
+ *   - the port is OPEN but the service ANSWERED and said it is broken
+ *                                 -> the process is alive but wedged.
  *     Starting a second copy would be refused by the store lock AND would
  *     hide the problem, so the watchdog instead terminates the wedged
  *     process - after checking that the pid really IS our server, using the
  *     store lock, which records the owning pid - and starts a fresh one.
+ *   - the port is OPEN and the probe did NOT get an answer
+ *                                 -> INCONCLUSIVE. The service may simply
+ *     be busy. This is not evidence of anything, and it is never enough on
+ *     its own to kill a process.
  *   - the port is OPEN and healthy   -> do nothing.
+ *
+ * That last distinction came from a real incident (D42): the watchdog's
+ * probe timeout was shorter than the service's health latency, so it timed
+ * out on a healthy service, decided it was wedged, and killed it - twice,
+ * during a test run. The decision itself lives in `watchdog-policy.mjs`,
+ * which has its own test suite, because a kill decision that cannot be
+ * tested is a decision nobody can reason about.
  *
  * It never kills a process it cannot positively identify as ours. If the
  * lock is missing or names a pid that does not own the port, it reports and
@@ -32,6 +44,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ACTION, classify, decide } from './watchdog-policy.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -43,6 +56,20 @@ const WSCRIPT = 'C:\\WINDOWS\\System32\\wscript.exe';
 const PORT = Number(process.env.CHARTER_PORT || 4520);
 const HOST = '127.0.0.1';
 const STATUS_ONLY = process.argv.includes('--status');
+const STATE_PATH = path.join(DATA_DIR, 'watchdog-state.json');
+
+/**
+ * How long ONE health request may take.
+ *
+ * This must comfortably exceed the service's real health latency. It used
+ * to be 3 seconds while the endpoint took 3.8 to 11.2 seconds (D41), so
+ * the probe timed out on a healthy service every single time.
+ */
+const PROBE_TIMEOUT_MS = Number(process.env.CHARTER_PROBE_TIMEOUT_MS || 15000);
+/** How many probes to make before giving up on this run. */
+const PROBE_ATTEMPTS = 3;
+/** How long to wait between probes. */
+const PROBE_GAP_MS = 1500;
 
 function log(line) {
   const stamp = new Date().toISOString();
@@ -65,18 +92,63 @@ function portOpen(timeoutMs = 1500) {
   });
 }
 
-/** The service answers AND says it is healthy. */
-async function healthy() {
+/**
+ * One health request.
+ *
+ * The result says whether the service ANSWERED, so that a timeout can be
+ * told apart from a service that reported itself broken. That difference
+ * is the whole point of D42.
+ */
+async function probeHealth() {
   try {
-    const r = await fetch(`http://${HOST}:${PORT}/api/health`, { signal: AbortSignal.timeout(3000) });
-    if (!r.ok) return { ok: false, error: `HTTP ${r.status}` };
+    const r = await fetch(`http://${HOST}:${PORT}/api/health`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     const j = await r.json();
-    return j.ok === true
-      ? { ok: true, service: j.service, version: j.version, issuerDid: j.inventory?.issuerDid }
-      : { ok: false, error: 'health payload reported not ok' };
+    return {
+      answered: true,
+      ok: j?.ok === true,
+      service: j?.service ?? null,
+      version: j?.version ?? null,
+      error: j?.ok === true ? null : 'health payload reported not ok',
+    };
   } catch (e) {
-    return { ok: false, error: e.message };
+    return { answered: false, ok: false, error: e.message };
   }
+}
+
+/**
+ * Probe until the service answers or the attempts run out.
+ *
+ * One inconclusive probe is not evidence, so the watchdog tries a few times
+ * before concluding anything: a busy service answers on the second attempt.
+ */
+async function probeWithRetries() {
+  let last = null;
+  for (let i = 0; i < PROBE_ATTEMPTS; i += 1) {
+    if (i > 0) await new Promise((r) => setTimeout(r, PROBE_GAP_MS));
+    last = await probeHealth();
+    if (last.answered) return last;
+  }
+  return last ?? { answered: false, ok: false, error: 'no attempt was made' };
+}
+
+/** The number of consecutive inconclusive probes, across runs. */
+function readConsecutiveInconclusive() {
+  try {
+    const s = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+    return Number.isInteger(s.consecutiveInconclusive) ? s.consecutiveInconclusive : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeConsecutiveInconclusive(n) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(
+      STATE_PATH,
+      JSON.stringify({ consecutiveInconclusive: n, updatedAt: new Date().toISOString() }, null, 2),
+    );
+  } catch { /* never break the watchdog over bookkeeping */ }
 }
 
 /** The pid that owns the listening socket, or null. */
@@ -110,8 +182,8 @@ function startViaLauncher() {
 async function waitForHealth() {
   for (let i = 0; i < 20; i += 1) {
     await new Promise((r) => setTimeout(r, 1500));
-    const after = await healthy();
-    if (after.ok) {
+    const after = await probeHealth();
+    if (after.answered && after.ok) {
       log(`service is back: ${after.service} v${after.version}`);
       return true;
     }
@@ -121,16 +193,41 @@ async function waitForHealth() {
 }
 
 async function main() {
-  const h = await healthy();
+  const probe = await probeWithRetries();
+  const health = classify(probe);
   const open = await portOpen();
   const owner = portOwnerPid();
   const locked = lockHolderPid();
 
-  log(`probe: health=${h.ok ? 'ok' : `fail(${h.error})`} port=${open ? 'open' : 'closed'} ownerPid=${owner ?? 'none'} lockPid=${locked ?? 'none'}`);
+  // An inconclusive probe is remembered across runs: only a run of them
+  // adds up to evidence.
+  let consecutive = readConsecutiveInconclusive();
+  consecutive = health === 'inconclusive' ? consecutive + 1 : 0;
+  writeConsecutiveInconclusive(consecutive);
 
-  if (h.ok) {
-    log(`service is healthy (${h.service} v${h.version}) - nothing to do`);
+  log(
+    `probe: health=${health}${probe.error ? `(${probe.error})` : ''} port=${open ? 'open' : 'closed'} ` +
+    `ownerPid=${owner ?? 'none'} lockPid=${locked ?? 'none'} inconclusiveStreak=${consecutive}`,
+  );
+
+  const decision = decide({
+    health,
+    portOpen: open,
+    ownerPid: owner,
+    lockPid: locked,
+    consecutiveInconclusive: consecutive,
+  });
+  log(`decision: ${decision.action} - ${decision.reason}`);
+
+  if (decision.action === ACTION.NONE) {
+    log(`service is healthy${probe.service ? ` (${probe.service} v${probe.version})` : ''} - nothing to do`);
     return 0;
+  }
+
+  if (decision.action === ACTION.WAIT) {
+    // Not enough evidence to act. Deliberately a non-zero exit so the
+    // scheduled task's result shows that something needs attention.
+    return 1;
   }
 
   if (STATUS_ONLY) {
@@ -138,18 +235,12 @@ async function main() {
     return 1;
   }
 
-  if (!open) {
-    log('port is closed - the process is gone. Starting it.');
+  if (decision.action === ACTION.START) {
     startViaLauncher();
     return (await waitForHealth()) ? 0 : 1;
   }
 
-  // The port is OPEN but the service is not healthy: it is wedged.
-  //
-  // Only kill it when the store lock and the socket agree on the same pid.
-  // If they disagree, something else has the port and we must not touch it.
-  if (owner && locked && owner === locked) {
-    log(`port ${PORT} is held by our wedged service (pid ${owner}) - terminating it`);
+  if (decision.action === ACTION.RESTART) {
     try {
       execFileSync('taskkill.exe', ['/F', '/PID', String(owner)], { stdio: 'ignore' });
     } catch (e) {
@@ -162,11 +253,7 @@ async function main() {
     return (await waitForHealth()) ? 0 : 1;
   }
 
-  log(
-    `port ${PORT} is open but the lock does not identify our service ` +
-    `(ownerPid=${owner ?? 'none'}, lockPid=${locked ?? 'none'}). ` +
-    'Refusing to kill an unidentified process - investigate by hand.',
-  );
+  log('refusing to act - investigate by hand');
   return 1;
 }
 

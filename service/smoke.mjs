@@ -61,10 +61,46 @@ console.log(`\nCharter service smoke test -> ${BASE}\n`);
 /* ------------------------------------------------------------- health */
 
 console.log('health');
+const healthStartedAt = Date.now();
 const health = await api('/api/health');
+const healthMs = Date.now() - healthStartedAt;
 check('health returns ok', health.json.ok === true, JSON.stringify(health.json).slice(0, 200));
 check('health reports the issuer did', typeof health.json.inventory?.issuerDid === 'string');
 check('health reports the data dir', typeof health.json.dataDir === 'string');
+
+// D41: /api/health is the liveness probe. The watchdog, the installer and
+// CI all poll it, so it must not scale with the size of the ledger. It
+// used to re-read the whole store once per charter and took 3.8 to 11.2
+// seconds, which was longer than the watchdog's probe timeout - so the
+// watchdog killed a healthy service. That is D42.
+check('health answers promptly', healthMs < 2000, `took ${healthMs}ms`);
+
+// The source-level guard: no endpoint may summarise the ledger one charter
+// at a time. Each of those re-reads the entire store, so the cost is
+// O(N^2) in the number of stored charters.
+const engineSource = fs.readFileSync(new URL('./lib/engine.js', import.meta.url), 'utf8');
+
+/** The body of ONE exported function, so a check cannot drift onto a neighbour. */
+function functionBody(source, name) {
+  const start = source.indexOf(`export function ${name}(`);
+  if (start === -1) return '';
+  const rest = source.slice(start);
+  const end = rest.indexOf('\nexport function ');
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
+check(
+  'summarise() does not re-read the store per charter',
+  !/listCharters\(\)|listRevocations\(\)/.test(functionBody(engineSource, 'summarise')),
+  'summarise() still calls listCharters()/listRevocations() - that is O(N^2)',
+);
+for (const fn of ['delegationTree', 'inventory', 'summariseAll']) {
+  check(
+    `${fn}() shares one context`,
+    !/\.map\(\(r\) => summarise\(r\)\)/.test(functionBody(engineSource, fn)),
+    `${fn}() summarises each charter without a shared context`,
+  );
+}
 
 /* ------------------------------------------------------------- issue */
 

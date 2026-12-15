@@ -1,7 +1,7 @@
 {
   "name": "@mosaic/charter",
   "version": "0.1.0",
-  "description": "Charter — portable, verifiable delegation receipts for AI agents. Grant authority to an agent, enforce it at a HyperCycle node, prove it to any third party.",
+  "description": "Charter \u2014 portable, verifiable delegation receipts for AI agents. Grant authority to an agent, enforce it at a HyperCycle node, prove it to any third party.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -49,7 +49,8 @@
     "backgrounds": "python scripts/make-backgrounds.py",
     "service:install": "node scripts/install-service.mjs",
     "service:uninstall": "node scripts/install-service.mjs --uninstall",
-    "service:watchdog": "node scripts/charter-watchdog.mjs"
+    "service:watchdog": "node scripts/charter-watchdog.mjs",
+    "test:watchdog": "node scripts/watchdog-policy.test.mjs"
   },
   "keywords": [
     "agent-authority",

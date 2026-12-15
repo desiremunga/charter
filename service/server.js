@@ -201,7 +201,11 @@ const ROUTES = {
       version: '0.1.0',
       port: PORT,
       dataDir: dataDir(),
-      inventory: engine.inventory(),
+      pid: process.pid,
+      uptimeSeconds: Math.floor(process.uptime()),
+      // The cheap counters, NOT the full inventory: this endpoint is the
+      // liveness probe and must not scale with the size of the ledger.
+      inventory: engine.healthCounts(),
     },
   }),
 
@@ -212,7 +216,7 @@ const ROUTES = {
     body: {
       ok: true,
       count: listCharters().length,
-      charters: listCharters().map((r) => engine.summarise(r)).filter(Boolean),
+      charters: engine.summariseAll(),
     },
   }),
 

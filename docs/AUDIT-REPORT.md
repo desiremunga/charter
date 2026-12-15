@@ -49,10 +49,11 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 |---|---|---|
 | Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **100/100 pass** across 8 files — 60 pre-existing + 20 security regressions + 9 CLI regressions + 8 renderer regressions + 3 currency-rule regressions |
 | End-to-end demo | `node examples/demo.js` | **Pass** — issue → call → refuse → holder-binding → revocation |
-| HTTP service | `node service/smoke.mjs` against a live server | **75/75 pass** |
+| HTTP service | `node service/smoke.mjs` against a live server | **80/80 pass** — includes the latency and O(N²) guards of D41 |
 | Service integrity | `node service/integrity-probe.mjs` — issue → persist → verify → authorise → refuse → revoke → audit | **14/14 pass** |
 | MCP server | `node addon/mcp/test.mjs` — real stdio JSON-RPC handshake, every tool invoked | **37/37 pass** |
 | Single-instance lock | `node service/lock.test.mjs` — contention, stale takeover, corrupt-lock recovery | **26/26 pass** (§4.4) |
+| Watchdog kill decision | `node scripts/watchdog-policy.test.mjs` | **19/19 pass** — the one component that can kill a process, and the one that had no tests (D43) |
 | Operator UI | driven in real Chromium: issued a charter, ran allowed + refused calls, verified, audited, revoked | **Pass** |
 | Operator UI, in Mosaic | mounted as add-on #18 in the live Mosaic app; the renderer ran inside `mosaic-addon://charter` with live service data | **Pass** — see §4.1 |
 | Operator UI, end-to-end in the live app | `node addon/vault/verify-live-ui.mjs` — clicks Issue in the real webview, proves the ledger grew by exactly one, then drives the real simulation panel for an allowed and a refused call | **13/13 pass** — see §4.1 and D37–D39 |
@@ -62,15 +63,16 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Mosaic restart | app closed over CDP and relaunched with its original flags; add-on registry re-read from disk | **Pass** — add-on and MCP both live after restart |
 | Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks, 8 topics |
 | Independent exploit proofs | a proof script run against an isolated service instance (its own port, its own data directory), outside the repository | **22/22 pass** — every finding of the second independent audit re-proven closed |
+| Watchdog kill decision | `node scripts/watchdog-policy.test.mjs` | **19/19 pass** — the one component that can end a process (D43) |
 | CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green, in run `49481980558` (the commit that fixes D40) and in `49460796335` on the commit before it; earlier green runs `49450476018`, `49449613619`, `49446944515`, `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`, `49442135332`, `49442598663`. The macOS jobs are **intermittently cancelled by the runner** in other runs — a cancelled job has *no steps at all*, which is what distinguishes runner contention from a test failure. See §10 |
 
-**Defects found and fixed: 40.** All are listed in §5 with root cause and regression coverage.
+**Defects found and fixed: 43.** All are listed in §5 with root cause and regression coverage.
 
 - **D1–D11** were found by this audit against a 60/60 green suite.
 - **D12–D27** came from the **first independent read-only audit** by a separate agent. Fifteen of them were reported as findings **C1–C15**; every one was independently reproduced with a proof script *before* anything was changed, and re-proven closed afterwards (§5, "How the independent audit was run").
 - **D28–D36** came from the **second independent read-only audit**, which targeted the service, MCP server, installer and renderer rather than the library. It reported eight findings (**F1–F8**); **three of them (F2, F4, F6) were already closed** by D14, D15 and D17, and the other five were reproduced and fixed — together with four further defects the reproductions exposed (D31–D34). All nine are proven closed by a 22-check exploit script run against an isolated service instance.
 - **D39** came from the **live end-to-end UI pass** — driving the real renderer inside the running Mosaic app and clicking the real buttons. D37 was a presentation defect in the renderer (a rendered verdict kept its empty-state class). D38 was a verification gap: Mosaic serves an *installed copy* of a `dev` add-on, so a patched renderer can sit in the repository while the app keeps serving the old one. D39 was found when the live gate started failing against a ledger large enough to expose its own sloppy selection. **D40** was found by installing the published package into a clean directory and using it the way a consumer would - the first thing the clean-install check did was issue and verify a Charter, and the first thing the operator found was that the library and the service disagreed.
-- Six of D1–D11, **all sixteen** of D12–D27, **all nine** of D28–D36, **both** of D37–D38, **D39** and **D40** would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
+- Six of D1–D11, **all sixteen** of D12–D27, **all nine** of D28–D36, **both** of D37–D38, **D39**, **D40** and **D41–D43** would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
 
 **Outstanding risk (not a defect, a deployment constraint):** the service binds `127.0.0.1:4520` and holds the issuer private key. It must not be exposed off-loopback without authentication. See §6.
 
@@ -892,6 +894,153 @@ consumer directory.
 
 ---
 
+### D41 — The liveness probe was O(N²) over the ledger *(high)*
+**Severity: high. Component: `service/lib/engine.js`, `service/server.js`.**
+
+`GET /api/health` is the service's liveness probe. The watchdog polls it, the
+installer polls it, CI polls it. It was answering in **3.8 to 11.2 seconds**.
+
+The cause was not a slow endpoint but a quadratic one. `summarise()` — the
+function that turns a stored charter into the display view the renderer uses —
+re-read the **entire store** for every charter it summarised:
+
+```js
+const revoked = listRevocations().some(...);            // reads the whole revocation file
+childCount: listCharters().filter(...)                   // reads the whole charter file, again
+```
+
+So summarising N charters performed N reads of each file: O(N²). At the time
+of the finding the ledger held 210 charters, and `inventory()` — which
+summarises all of them — was called **inside the health handler**. The
+delegation tree had the same shape, and `/api/tree` took **2.4 seconds**; the
+renderer polls it every 20 seconds, so the service was spending a quarter of
+its wall-clock re-reading its own files.
+
+**Fix.** One context, built once per batch:
+
+```js
+const ctx = summariseContext();     // one read of each file, one pass over the rows
+const rows = ctx.rows.map((r) => summarise(r, ctx));
+```
+
+`/api/health` no longer computes the inventory at all — it reports the cheap
+counters (`issuerDid`, `total`) and the full breakdown stays on
+`/api/inventory`. Measured after the fix, against the same 217-charter
+ledger:
+
+| Endpoint | Before | After |
+|---|---|---|
+| `GET /api/health` | 3 844 – 11 248 ms | **27 – 57 ms** |
+| `GET /api/tree` | 2 395 ms | **365 ms** |
+| `GET /api/charters` | (O(N²)) | **32 ms** |
+| `GET /api/inventory` | (O(N²)) | **58 ms** |
+
+A health endpoint that takes eleven seconds is not a health endpoint: it
+cannot be used as a liveness probe, it cannot be used as a load balancer
+health check, and — as D42 shows — it is dangerous.
+
+---
+
+### D42 — The watchdog killed a healthy service *(critical)*
+**Severity: critical. Component: `scripts/charter-watchdog.mjs`.**
+
+The watchdog probed `/api/health` with a **3 second** timeout. The endpoint
+took **3.8 to 11.2 seconds** (D41). The probe therefore timed out on a
+perfectly healthy service — *every single time* — and the watchdog, which
+treated "the probe timed out" as "the process is wedged", terminated it and
+started a fresh one.
+
+It did so twice inside ten minutes, both times during a test run:
+
+```
+06:47:48  probe: health=fail(The operation was aborted due to timeout) port=open ownerPid=26968
+06:47:48  port 4520 is held by our wedged service (pid 26968) - terminating it
+06:55:42  probe: health=fail(The operation was aborted due to timeout) port=open ownerPid=20828
+06:55:42  port 4520 is held by our wedged service (pid 20828) - terminating it
+```
+
+The second kill landed **inside the MCP conformance suite**, which was
+talking to the service it had just killed. The result was **14 passed, 23
+failed** — every failure was `fetch failed`. The service was not broken, not
+wedged and not slow: it was *busy*, because the test suite was hammering
+it. The watchdog killed the service **because the test suite was working**.
+
+That is the worst possible failure mode for a watchdog: it converts load
+into an outage, and it does it precisely when the system is doing something
+worth doing.
+
+**Fix.** The probe timeout is now **15 seconds** — comfortably above the
+worst-case health latency even before D41's fix — and the decision itself
+moved into `scripts/watchdog-policy.mjs`, where it is a pure function with
+its own test suite. A probe that times out is now *inconclusive*, and
+inconclusive is never sufficient on its own to kill anything (D43).
+
+**Proven by:** the watchdog policy suite (19/19), and a live test that
+drives 240 concurrent requests through the service while the watchdog runs,
+then asserts that the service's pid is unchanged and it is still answering.
+The service survived.
+
+---
+
+### D43 — A timeout was indistinguishable from "the service is broken", and the watchdog had no tests *(high)*
+**Severity: high. Component: `scripts/charter-watchdog.mjs`, `scripts/watchdog-policy.mjs`.**
+
+D42 needed two ingredients. This is the second.
+
+The watchdog's health probe collapsed every failure into one boolean. A
+service that **answered** and said it was broken, and a service that did not
+answer at all, were the same thing: `healthy() === false`. The kill
+decision followed from that single bit.
+
+But they are not the same thing. "The service answered and reported itself
+broken" is a real fault and deserves an immediate restart. "The service did
+not answer in time" is *no information at all* — it is what a busy service
+looks like, and what a service that is still starting up looks like. Acting
+on it is acting on noise.
+
+There was a second problem underneath: **the watchdog had no test suite at
+all**. It was the one component in this repository that could kill a
+process, and it was the only one shipped without a single automated check
+of its decisions. It had been exercised only by running it and looking at
+what it did — which is how D42 survived to be found by a test suite that
+happened to be running at the wrong moment.
+
+**Fix.** The decision is now a pure function:
+
+```js
+decide({ health, portOpen, ownerPid, lockPid, consecutiveInconclusive })
+```
+
+with three distinct health classifications — `ok`, `unhealthy` (it answered
+and said so) and `inconclusive` (it did not answer) — and five outcomes:
+`none`, `start`, `restart`, `refuse`, `wait`.
+
+The rules it encodes:
+
+- `ok` → do nothing.
+- port closed → the process is gone → start it.
+- `unhealthy` and the lock and the socket name the **same pid** → terminate
+  it and start a fresh one.
+- `unhealthy` but the lock does **not** confirm the pid → **refuse**. Some
+  other process has the port and the watchdog does not get to guess.
+- `inconclusive` → **wait**. Nothing is killed. Only after three
+  *consecutive* inconclusive probes — tracked across runs in
+  `data/watchdog-state.json` — does the streak become evidence, and even
+  then the same pid-identity requirement applies.
+
+`scripts/watchdog-policy.test.mjs` exercises all of it: **19 checks**, and
+the file is a regression suite, so the D42 case is now pinned:
+
+```
+D42: ONE inconclusive probe must NOT kill a healthy-looking service
+D42: two inconclusive probes must still not kill it
+```
+
+The watchdog policy suite runs in CI alongside the service suite, because a
+kill decision that cannot be tested is a decision nobody can reason about.
+
+---
+
 ### How the independent audit was run, and what it changed
 
 The sixteen defects above (**D12–D27**) were not found by this audit's own test suite. They came from an **independent read-only audit** of the codebase by a separate agent, which reported fifteen confirmed findings (**C1–C15**; D27 was found by this audit while reading the protocol code).
@@ -997,12 +1146,14 @@ Both agents that already carry a `boxAccess` list were granted the box: `agent-l
 
 **The unit suite alone was not sufficient, and the audit proved it — three times.** Six of the first eleven defects (D1, D2, D3, D9, D10, D11) would have shipped with a green unit suite, then so did **all sixteen** of the first independent audit's findings (D12–D27), on a suite that was 60/60 green, and then so did **all nine** of the second independent audit's findings (D28–D36), on a suite that was 86/86 green. They were caught because the audit added conformance layers that exercise the *whole* system the way a user does:
 
-1. **`service/smoke.mjs` — 75 assertions** against a live HTTP server: real issuance, real delegation chains, real attenuation refusals, real revocation, real CORS enforcement, real static-file containment, real audit-trail content, the full identifier-alias matrix, the trust anchor (a forged envelope, a caller-chosen clock, an unbounded grant, an empty allow-list) and revocation identity binding.
+1. **`service/smoke.mjs` — 80 assertions** against a live HTTP server (including the D41 latency and O(N²) guards): real issuance, real delegation chains, real attenuation refusals, real revocation, real CORS enforcement, real static-file containment, real audit-trail content, the full identifier-alias matrix, the trust anchor (a forged envelope, a caller-chosen clock, an unbounded grant, an empty allow-list) and revocation identity binding.
 2. **`service/integrity-probe.mjs` — 14 assertions** that walk a single charter through the whole lifecycle over HTTP — issue → persist → verify → authorise → refuse → revoke → audit — and then find that charter again *by the identifier the ledger displays*. This layer caught D9.
 3. **`addon/mcp/test.mjs` — 37 assertions** that spawn the MCP server as a child process, speak the actual stdio JSON-RPC protocol, complete a real handshake, and call every advertised tool — including the refusal paths.
 4. **`addon/vault/verify-*.mjs` — live-app assertions** that drive the actual Mosaic process over CDP: the add-on is registered, tabbed, activated, mounted, rendering, the MCP server is serving tools inside the real app, and the artwork is actually painted. This layer caught D8 and D10, which no file-level test could have seen.
+5. **`scripts/watchdog-policy.test.mjs` — 19 assertions** on the watchdog's kill decision, the one component in this product that can end a process. It had **no tests at all** until D43, and the absence of them is why D42 could kill a healthy service twice without anything noticing.
+6. **`npm pack` → install → use** in a clean directory, exercising the published package the way a *consumer* would: issue, verify, revoke, check a call against it. This layer caught D40, a rule that the service enforced and the published library did not.
 
-Both are wired into CI (`service` job). The gap they close is permanent: a library test can only prove the library, and the failures above lived in the *glue* between the library, the store and the API.
+All six are wired into CI (the `service` job, plus the packaging job). The gap they close is permanent: a library test can only prove the library, and the failures above lived in the *glue* between the library, the store and the API.
 
 **The methodology lesson from D9 and D10.** Every suite up to that point named a charter the same way, because the test author wrote the test *from* the code. D9 lived precisely in the gap between what the code accepted and what the UI told the operator to type. The check that found it was therefore a different *kind* of question — not "does this call succeed?" but "does this call succeed **for every way the API says I can name it?**" — and it is now a permanent assertion. A checklist of behaviours tests the behaviours you thought of; the useful audit question is which behaviours you *advertised* but never *exercised*.
 

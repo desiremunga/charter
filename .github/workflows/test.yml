@@ -51,6 +51,11 @@ jobs:
         run: node service/integrity-probe.mjs
       - name: Run the single-instance lock regression suite
         run: node service/lock.test.mjs
+      - name: Run the watchdog kill-decision regression suite
+        # The watchdog kills processes. Its decision must be testable, and
+        # it must never kill a service that merely failed to answer a
+        # probe. D42 was exactly that, twice.
+        run: node scripts/watchdog-policy.test.mjs
       - name: Prove a second instance refuses to share the data directory
         run: |
           set -euo pipefail

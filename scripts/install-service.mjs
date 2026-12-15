@@ -110,7 +110,7 @@ function writeLauncher() {
 
 async function healthy() {
   try {
-    const r = await fetch(`${SERVICE_URL}/api/health`, { signal: AbortSignal.timeout(3000) });
+    const r = await fetch(`${SERVICE_URL}/api/health`, { signal: AbortSignal.timeout(15000) });
     const j = await r.json();
     return { ok: j.ok === true, version: j.version, service: j.service };
   } catch (e) {

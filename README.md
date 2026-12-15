@@ -79,7 +79,8 @@ Attestor is execution evidence. Charter is authority evidence.
 
 ```bash
 cd charter
-npm test          # 95 tests
+npm test                        # 100 tests, 8 files
+node scripts/watchdog-policy.test.mjs   # 19 tests - the watchdog's kill decision
 node examples/demo.js
 ```
 
@@ -195,7 +196,10 @@ it" is dead the moment the window closes. The service runs with no console
 of its own, logs to `data/service.log`, and a **watchdog** task re-checks it
 every five minutes and restarts it if it stops answering. The watchdog only
 kills a process it can positively identify as ours, using the store lock's
-pid — it never kills "whatever is on the port".
+pid — it never kills "whatever is on the port", and a service that merely
+**failed to answer** a probe is never killed on that basis at all. Its
+decision is a pure function with its own regression suite
+(`scripts/watchdog-policy.test.mjs`, 19 checks).
 
 Then restart Mosaic (`npm run mosaic:restart`) so the app re-reads its
 add-on registry from disk, and prove it end to end:
@@ -330,12 +334,19 @@ Verified by the test suite (**100 tests across 8 files, all passing** — 60 ori
 | **The named revoker is the revoker that signs** | identity and entitlement are both checked |
 | An empty method allow-list permits no method | the allow-list is honoured when present |
 | A spend cap is evaluated even when the call states no cost | `cost_unknown` |
-| The cost currency must match the cap's currency | currency check in the service |
+| The cost currency must match the cap's currency | one shared rule in the core, used by the library, the guard and the service |
 | A charter's lifetime and scope list are bounded | 365 days, 64 entries |
 
 ### The independent audits
 
-Twenty-five further defects were found by **two** independent read-only
+**Forty-three defects have been found and fixed.** Six came from the first
+pass over the original design, **twenty-five** from **two** independent
+read-only audits, three from the live end-to-end UI pass, one from installing
+the published package into a clean directory, and three from exercising the
+watchdog against a loaded service. The formal write-up is in
+[`docs/AUDIT-REPORT.md`](docs/AUDIT-REPORT.md).
+
+Twenty-five of those were found by **two** independent read-only
 audits and are now fixed and regression-tested. The serious ones were
 **forgeries**:
 
@@ -377,6 +388,46 @@ cap was admitted by the library and refused by the service.
 The rule now lives in the core library as one function that all three
 enforcement points call, and a regression asserts that none of them keeps a
 second copy. The duplication, not the missing check, is what let it drift.
+
+### The watchdog, and what it is not allowed to do
+
+The service is started at logon by a scheduled task, and a second scheduled
+task watches it. The watchdog exists so that a crash does not take the
+Mosaic add-on and the MCP server down until the next logon.
+
+It is the one component in this repository that can **kill a process**, so it
+is the one that got the most scrutiny — and the scrutiny found two defects
+that had been there since it was written.
+
+**It killed a healthy service, twice.** The watchdog probed `/api/health`
+with a 3-second timeout. The health endpoint took 3.8 to 11.2 seconds
+because summarising the ledger re-read the whole store once per charter —
+O(N²). The probe therefore timed out on a perfectly healthy service *every
+time*, and the watchdog, which could not tell "did not answer" from
+"answered and broken", terminated it and started a fresh one. One of those
+kills landed inside the MCP conformance suite, which was talking to the
+service it had just killed: **14 passed, 23 failed**, every failure
+`fetch failed`. The service was not broken. It was *busy*, because the test
+suite was hammering it. The watchdog turned load into an outage, precisely
+when the system was doing something worth doing.
+
+The fixes:
+
+- the health endpoint is no longer O(N²) — one context per batch, and the
+  probe itself reports cheap counters (**3 844 – 11 248 ms → 27 – 57 ms**);
+- the probe timeout is now 15 seconds;
+- a probe that does not get an answer is **inconclusive**, and inconclusive
+  is never enough on its own to kill anything. Only a service that
+  *answered* and reported itself broken is acted on at once;
+- only after three consecutive inconclusive probes does the streak become
+  evidence — and even then the pid has to be confirmed by the store lock;
+- the decision lives in `scripts/watchdog-policy.mjs` as a pure function with
+  **19 regression checks** of its own, because the watchdog had **no tests at
+  all** until this was found.
+
+The live proof: drive 240 concurrent requests through the service while the
+watchdog runs, then assert the service's pid is unchanged and it is still
+answering. It survives.
 
 ### The live UI pass
 
@@ -439,12 +490,12 @@ src/
     keccak.js         Keccak-256 (vendored from HyperMail)
 bin/charter.js        CLI: issue | verify | scope | revoke | demo
 examples/demo.js      the full story, end to end
-test/                 95 tests across 8 files, run via test/run.js
+test/                 100 tests across 8 files, run via test/run.js
 service/              the local Charter service (HTTP API + operator UI host)
   lib/engine.js       the single policy engine - one implementation of the rules
   lib/store.js        atomic persistence; the issuer key lives here
   lib/lock.js         the single-instance store lock - one service, one trust anchor
-  smoke.mjs           75 assertions against a live server
+  smoke.mjs           80 assertions against a live server
   integrity-probe.mjs 14 assertions across one charter's whole lifecycle
   lock.test.mjs       26 assertions on the single-instance store lock
 addon/
@@ -454,6 +505,8 @@ scripts/make-backgrounds.py  regenerates the artwork (PNG + WebP)
   charter-service.vbs          the detached launcher (wscript -> .bat)
   charter-service.bat          the actual command line
   charter-watchdog.mjs         restarts the service if it stops answering
+  watchdog-policy.mjs          the watchdog's kill decision, as a pure function
+  watchdog-policy.test.mjs     19 assertions on that decision
   install-service.mjs          registers the scheduled tasks
 ```
 
