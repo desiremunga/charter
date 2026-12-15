@@ -18,12 +18,15 @@ name: macOS
 # "cancelled" and executes nothing; when a runner was available the suite
 # runs in full.
 #
-# Two settings keep the suite honest AND runnable on a thin runner pool:
-#   timeout-minutes: 45  a queued job spends this budget before it runs a
-#     single step, so a short timeout cancels it at exactly that mark and
-#     it looks identical to an eviction;
-#   max-parallel: 1     the two Node versions take turns, so they do not
-#     queue behind each other and lose the runner to each other.
+# What actually helps is taking turns. max-parallel: 1 means the two Node
+# versions do not queue against each other for the same scarce runner:
+# the second job starts its own 15-minute window only after the first has
+# finished or been evicted, and in the last run the second job picked the
+# runner up within seconds of the first being evicted.
+#
+# The other half of the answer is the retry: an evicted job is re-queued
+# with a fresh window, and a re-queue that lands while a runner is free
+# runs the whole suite. That is how the 2/2 run was obtained.
 
 on:
   push:
@@ -38,11 +41,12 @@ jobs:
   macos:
     name: node ${{ matrix.node }} on macos-latest
     runs-on: macos-latest
-    # The timeout must exceed the queue wait. A job that is waiting for a
-    # runner spends this budget BEFORE it executes a single step, so a
-    # 15-minute timeout cancels the job at the 15-minute mark with zero
-    # steps executed - which is indistinguishable from a capacity
-    # cancellation. Give the queue room to clear.
+    # MEASURED, NOT ASSUMED: a macOS job that never receives a runner is
+    # evicted by the platform after about 15 minutes, with zero steps
+    # executed and no runner name. Raising this value to 45 did NOT extend
+    # that window - the eviction still happened at 15m03s - so timeout-
+    # minutes does not govern the queue wait. It is set generously only so
+    # that a job which DOES get a runner is not cut short mid-suite.
     timeout-minutes: 45
     strategy:
       fail-fast: false
