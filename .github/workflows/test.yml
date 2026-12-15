@@ -47,12 +47,18 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # ONE macOS job at a time. The macOS runner pool is the contended
+      # one, and several macOS jobs queueing for it at once is how they
+      # come to be evicted: a job that waits more than about fifteen
+      # minutes is cancelled before it starts, with zero steps executed
+      # and no runner name, which reads like a failing test while nothing
+      # ran at all. Serialised, each entry finds the pool to itself.
+      max-parallel: 1
       matrix:
         include:
-          # macos-latest is Apple Silicon; macos-13 is Intel. Splitting the
-          # macOS jobs across both images covers both architectures and,
-          # just as importantly, spreads the demand over two runner pools
-          # instead of queueing for one.
+          # macos-latest is Apple Silicon; macos-13 is Intel. Between them
+          # the macOS jobs cover both architectures, both supported Node
+          # versions, and two separate runner pools.
           - node: '20'
             os: macos-latest
           - node: '22'
