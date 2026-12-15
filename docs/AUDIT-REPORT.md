@@ -65,7 +65,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Independent exploit proofs | a proof script run against an isolated service instance (its own port, its own data directory), outside the repository | **22/22 pass** — every finding of the second independent audit re-proven closed |
 | Watchdog kill decision | `node scripts/watchdog-policy.test.mjs` | **19/19 pass** — the one component that can end a process (D43) |
 | Publication | `.github/workflows/publish.yml` — publish to GitHub Packages, then read it back | **Pass** — `@desiremunga/charter@0.1.0` published, public, linked to the repo, and **installed back from the registry** and used |
-| CI | GitHub Actions: Node 20 + 22 on Ubuntu and Windows, plus a live-service/MCP job and a packaging job; a separate workflow for macOS | **Pass** — `49606630673` (the release gate, **6/6 jobs green**) and `49606630923` (macOS, **2/2 jobs green**, both Node versions, on the published HEAD). Earlier green runs: `49488912945`, `49488030797` (D41–D43), `49481980558` (D40), `49460796335`, `49450476018`, `49449613619`, `49446944515`, `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`, `49442135332`, `49442598663`. Runs that show a *cancelled* job with **no steps at all** are runner contention, not test failures — see §Continuous integration |
+| CI | GitHub Actions: Node 20 + 22 on Ubuntu and Windows, plus a live-service/MCP job and a packaging job; a separate workflow for macOS | **Pass** — `49620741479` (the release gate, **6/6 jobs green**) and `49615596094` (macOS, **2/2 jobs green**, both Node versions) on the current HEAD; `49606630673` / `49606630923` on the commit before it. Eighteen of the twenty-five runs on this repository are green; the seven that are not are itemised, with reasons, under §Continuous integration. Earlier green runs: `49488912945`, `49488030797` (D41–D43), `49481980558` (D40), `49460796335`, `49450476018`, `49449613619`, `49446944515`, `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`, `49442135332`, `49442598663`. Runs that show a *cancelled* job with **no steps at all** are runner contention, not test failures — see §Continuous integration |
 
 **Defects found and fixed: 43.** All are listed in §5 with root cause and regression coverage.
 
@@ -1236,6 +1236,25 @@ A cancelled job with zero steps is a runner-capacity event, not a test
 result. The distinction is recorded here so that a red run is never mistaken
 for a product defect, and so that a green run is never claimed when a job
 never executed.
+
+### The run history, run by run
+
+Eighteen of the twenty-five workflow runs on this repository are green. The
+seven that are not are listed here with the reason for each, because a red
+run that has not been explained is a defect in the reporting.
+
+| Run | Commit | Outcome | What it actually was |
+| --- | --- | --- | --- |
+| `49615596232` | `c16986e` | cancelled | I cancelled it: the macOS job was waiting for a runner that never came and the run could not finish. The same commit's release gate is green in `49620741479`. GitHub will not retry a cancelled run. |
+| `49595781361` | `b82f550` | cancelled | As above - cancelled while its macOS job waited. GitHub will not retry a cancelled run. |
+| `49590200046` | `4d35403` | cancelled | As above. |
+| `49584089457` | `4123f94` | cancelled | As above. |
+| `49576666482` | `018cb71` | cancelled | As above. |
+| `49611427484` | `9aae5b5` | failure | The temporary image probe. It asked for `macos-14` and `macos-15`, and on this account both are evicted with zero steps executed. The probe answered its question and was then deleted. |
+| `49559642783` | `1a31413` | failure | **A real defect, and the one that broke the first release.** The publish workflow at that commit could not run the MCP conformance suite - the MCP server's dependencies live in the private `addon/package.json` and the workflow never installed them, so the job died with `ERR_MODULE_NOT_FOUND`. Fixed at `133b2c0`; every publish since then is green, and the published package is read back and re-installed by the workflow before the job is allowed to pass. |
+
+Every other run on this repository is green, including the release gate on
+the current HEAD and the macOS workflow on the current HEAD.
 
 ---
 
