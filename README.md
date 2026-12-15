@@ -510,6 +510,19 @@ Being explicit about the boundary, because the claims above are strong:
 
 ---
 
+## Continuous integration
+
+The suite runs on **Node 20 and Node 22** across **Ubuntu, Windows and macOS**,
+plus a live-service job (service, integrity, lock, watchdog and MCP
+conformance) and a packaging job that installs the tarball into a clean project
+and runs it.
+
+Runs are serialised per branch, and macOS is scheduled as its own job rather
+than as matrix entries: in a single matrix the macOS entries are scheduled
+last and this account's macOS runner pool can evict a job that waits too long.
+An evicted job reports `cancelled` with zero steps executed — that is a
+runner-capacity event, not a test failure.
+
 ## Layout
 
 ```

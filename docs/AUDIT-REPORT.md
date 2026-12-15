@@ -1170,6 +1170,33 @@ The generalisable lesson: **when a rule is enforced in two places, it is two rul
 
 ---
 
+## Continuous integration
+
+The test workflow runs the core suite and the end-to-end demo on **Node 20 and
+Node 22** across **Ubuntu, Windows and macOS**, plus two Ubuntu jobs — one that
+runs the service, integrity, lock, watchdog and MCP conformance suites against
+a live service, and one that packs the tarball, installs it into a clean
+project, imports it and runs the installed CLI.
+
+Two properties of the runner pool have been dealt with explicitly, because
+both produced red runs that were not test failures:
+
+- **Runs are serialised per branch.** `concurrency` allows one run per
+  workflow and ref at a time. Pushing while a run was queued used to stack
+  several runs on the same ref, each of them queuing for the same runners.
+- **macOS is scheduled as its own job, not as matrix entries.** In one matrix
+  the macOS entries are scheduled last, behind four Ubuntu and Windows jobs.
+  This account's macOS runner pool is small enough that a job which waits
+  more than about fifteen minutes is evicted before it starts — the job then
+  reports `cancelled` with **zero steps executed** and no runner name, which
+  reads exactly like a failing test while nothing ran at all. As its own job
+  the macOS entries enter the queue immediately and alongside the others.
+
+A cancelled job with zero steps is a runner-capacity event, not a test
+result. The distinction is recorded here so that a red run is never mistaken
+for a product defect, and so that a green run is never claimed when a job
+never executed.
+
 ## 9. Reproduction
 
 ```bash
