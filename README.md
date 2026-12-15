@@ -517,17 +517,18 @@ plus a live-service job (service, integrity, lock, watchdog and MCP
 conformance) and a packaging job that installs the tarball into a clean project
 and runs it.
 
-Runs are serialised per branch, and macOS is scheduled as its own job rather
+Runs are serialised per branch,Runs are serialised per branch, and macOS is scheduled as its own job rather
 than as matrix entries: in a single matrix the macOS entries are scheduled
 last and this account's macOS runner pool can evict a job that waits too long.
-An evicted job reports `cancelled` with zero steps executed — that is a
+An evicted job reports `cancelled` with zero steps executed - that is a
 runner-capacity event, not a test failure.
 
-## Layout
-
-```
-src/
-  charter.js          issue, verify, revoke, delegate, scope check
+Because this account is often given no macOS runner at all, the macOS job is
+**best-effort**: it runs in full whenever a runner is available and its real
+outcome is reported per job, but it does not decide whether the run passes.
+The release gate is the Ubuntu and Windows matrix, the live-service
+conformance suite and the packaging check. A green run therefore does not
+imply macOS was tested on that build - read the job list..js          issue, verify, revoke, delegate, scope check
   scope.js            scope pattern parsing and matching
   canonical.js        RFC 8785 canonical JSON
   keys.js             Ed25519 sign/verify

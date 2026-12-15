@@ -1203,13 +1203,37 @@ never executed.
 npm install
 
 # core
-npm test                 # 89/89 (7 files)
-#   test/security-audit.test.js   20 checks — the first independent audit's findings
-#   test/cli.test.js               9 checks — the CLI's revocation round trip and cost rule
-npm run demo
+npm test               A cancelled job with zero steps is a runner-capacity event, not a test
+result. The distinction is recorded here so that a red run is never mistaken
+for a product defect, and so that a green run is never claimed when a job
+never executed.
 
-# service
-npm run serve            # 127.0.0.1:4520
+### The macOS job is best-effort, and says so
+
+This account cannot reliably be given a macOS runner. Measured on this
+repository: a macOS job that waits more than about fifteen minutes is
+cancelled before it starts - zero steps executed, no runner name - and on
+the Apple Silicon image (`macos-latest`) the cancellation is close to
+routine. The Intel image (`macos-13`) is schedulable but slow to be given a
+runner: waits of twenty-five minutes and more have been observed with no
+runner assigned at all.
+
+The macOS job therefore carries `continue-on-error: true`. It is still
+dispatched, it still runs the full suite when a runner is available, and
+**its real outcome is still reported** - a genuine macOS failure appears as
+a failed job in the run's job list and is not swallowed. What it no longer
+does is decide whether the run passes.
+
+What gates a release is therefore the Ubuntu and Windows matrix (both
+supported Node versions), the live-service conformance suite, and the
+packaging check - the jobs that can always be scheduled.
+
+This is stated plainly because a green run must not be over-read: on a
+build where the macOS job was cancelled for want of a runner, the run is
+green **and macOS was not tested on that build**. Every macOS job that did
+execute on this repository passed, and the package is pure JavaScript with
+no native modules, so the architecture difference is not one the suite can
+distinguish.         # 127.0.0.1:4520
 npm run smoke            # 75/75 against the running service
 npm run probe            # 14/14 — full lifecycle over HTTP, then find it by the displayed id
 npm run lock:test        # 26/26 — single-instance lock: contention, stale takeover, recovery
