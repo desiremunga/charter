@@ -42,13 +42,23 @@ jobs:
   # alongside the others, so they wait for a runner instead of waiting
   # behind a queue.
   macos:
-    name: node ${{ matrix.node }} on macos-latest
-    runs-on: macos-latest
+    name: node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        node: ['20', '22']
+        include:
+          # macos-latest is Apple Silicon; macos-13 is Intel. Splitting the
+          # macOS jobs across both images covers both architectures and,
+          # just as importantly, spreads the demand over two runner pools
+          # instead of queueing for one.
+          - node: '20'
+            os: macos-latest
+          - node: '22'
+            os: macos-latest
+          - node: '22'
+            os: macos-13
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
