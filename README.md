@@ -1,7 +1,6 @@
 # Charter
 
 [![CI](https://github.com/desiremunga/charter/actions/workflows/test.yml/badge.svg)](https://github.com/desiremunga/charter/actions/workflows/test.yml)
-[![macOS](https://github.com/desiremunga/charter/actions/workflows/macos.yml/badge.svg)](https://github.com/desiremunga/charter/actions/workflows/macos.yml)
 [![Node 20+](https://img.shields.io/badge/node-%3E%3D20-5FA04E?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-5FA04E)](https://github.com/desiremunga/charter)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
@@ -531,7 +530,15 @@ Nothing is hidden. Every macOS run is listed with its real conclusion: when
 the job was evicted the run says `cancelled` and executes nothing; when a
 runner was available the suite runs in full, and it has passed every time it
 has been given a runner. A green CI badge therefore does not imply macOS was
-tested on that build — read the macOS workflow's job list for that.
+tested on that build — read the
+[macOS workflow's job list](https://github.com/desiremunga/charter/actions/workflows/macos.yml)
+for that.
+
+There is deliberately no macOS badge in this README. A badge is red whenever
+macOS could not be scheduled, which would say "this build is broken" about
+something that is a capacity condition, not a fault. The badge above is the
+release gate: the Ubuntu and Windows matrix, the live-service conformance
+suite and the packaging check.
 
 ## Layout
 

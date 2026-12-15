@@ -1212,6 +1212,14 @@ recording, because the first three look reasonable and are not:
    cannot fail another, so the release gate stays green while the macOS
    outcome stays completely visible.
 
+The runner images were then probed directly, one workflow dispatched against
+each, and the result was decisive: on this account `macos-14` and `macos-15`
+were **both** evicted with zero steps executed, while `macos-latest` is
+served roughly half the time. There is no image that serves reliably, so the
+workflow stays on `macos-latest` and the README carries no macOS badge: a
+badge is red whenever macOS could not be scheduled, which would report a
+capacity condition as a broken build.
+
 So the release gate is the Ubuntu and Windows matrix (both supported Node
 versions), the live-service conformance suite, and the packaging check — the
 jobs that can always be scheduled. The macOS workflow runs the same core
