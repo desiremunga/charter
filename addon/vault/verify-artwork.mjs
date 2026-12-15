@@ -88,6 +88,19 @@ const art = await evalIn(webview.webSocketDebuggerUrl, `(async () => {
     loaded.push(ok);
   }
 
+  // The stat cards live on the Dashboard view. If another view is active
+  // they are display:none, so their box is 0x0 and every layout assertion
+  // below would fail for the wrong reason. Switch to the Dashboard first.
+  // The overview view holds the stat cards. Select it by its tab, falling
+  // back to the first tab if the name ever changes - the point is that the
+  // cards must be LAID OUT, not which view happens to hold them.
+  const dashTab = document.querySelector('.tab[data-view="overview"]')
+    || document.querySelector('.tab');
+  if (dashTab) {
+    dashTab.click();
+    await new Promise((r) => setTimeout(r, 500));
+  }
+
   // Which elements carry a background image, and are they visible?
   const layers = [];
   for (const el of document.querySelectorAll('*')) {
