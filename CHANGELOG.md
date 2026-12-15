@@ -31,6 +31,13 @@ is the version history; that one is the evidence.
 
 ### Changed
 
+- **The macOS suite moved into its own workflow.** This account is
+  frequently given no macOS runner at all: a macOS job that waits for one
+  is cancelled before it starts, executing zero steps. `continue-on-error`
+  does not help, because it covers a job that *fails*, not one that is
+  *cancelled*. A separate workflow is the only arrangement in which a
+  runner-capacity event cannot turn the release gate red - and the macOS
+  outcome stays completely visible either way.
 - The repository now presents itself: a description, a homepage, sixteen
   topics, a `LICENSE`, a `CHANGELOG.md`, and badges in the README.
 - The audit report and the changelog now ship **inside** the package.

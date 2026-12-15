@@ -1173,29 +1173,63 @@ The generalisable lesson: **when a rule is enforced in two places, it is two rul
 ## Continuous integration
 
 The test workflow runs the core suite and the end-to-end demo on **Node 20 and
-Node 22** across **Ubuntu, Windows and macOS**, plus two Ubuntu jobs — one that
+Node 22** across **Ubuntu and Windows**, plus two Ubuntu jobs — one that
 runs the service, integrity, lock, watchdog and MCP conformance suites against
 a live service, and one that packs the tarball, installs it into a clean
 project, imports it and runs the installed CLI.
 
-Two properties of the runner pool have been dealt with explicitly, because
-both produced red runs that were not test failures:
+Runs are serialised per branch. `concurrency` allows one run per workflow and
+ref at a time: pushing while a run was queued used to stack several runs on
+the same ref, each of them queuing for the same runners.
 
-- **Runs are serialised per branch.** `concurrency` allows one run per
-  workflow and ref at a time. Pushing while a run was queued used to stack
-  several runs on the same ref, each of them queuing for the same runners.
-- **macOS is scheduled as its own job, not as matrix entries.** In one matrix
-  the macOS entries are scheduled last, behind four Ubuntu and Windows jobs.
-  This account's macOS runner pool is small enough that a job which waits
-  more than about fifteen minutes is evicted before it starts — the job then
-  reports `cancelled` with **zero steps executed** and no runner name, which
-  reads exactly like a failing test while nothing ran at all. As its own job
-  the macOS entries enter the queue immediately and alongside the others.
+### The macOS suite is a separate workflow, and here is why
+
+This account cannot reliably be given a macOS runner. Measured on this
+repository: a macOS job that waits for a runner is cancelled before it
+starts — zero steps executed, no runner name — and on the Apple Silicon
+image (`macos-latest`) that cancellation is close to routine. The Intel image
+(`macos-13`) is worse in a different way: it waits indefinitely — thirty-five
+minutes and more observed with no runner assigned — which leaves the entire
+run unfinished.
+
+Three arrangements were tried, and the reasons for the fourth are worth
+recording, because the first three look reasonable and are not:
+
+1. **One matrix with macOS as entries.** The macOS entries are scheduled
+   last, behind four Ubuntu and Windows jobs, so they wait longest and are
+   evicted most often. Moving macOS into a job of its own, so that it enters
+   the queue immediately, was better — one macOS job did land that way —
+   but the other was still evicted.
+2. **`continue-on-error: true` on the macOS job.** This does not work, and
+   the reason is precise: `continue-on-error` covers a job that *fails*, not
+   one that is *cancelled*. A runner eviction is a cancellation, and the run
+   still came out `failure`.
+3. **`max-parallel: 1` on the macOS job.** This limits how many macOS jobs
+   *run* at once; it does not limit how many *queue* for a runner. All the
+   macOS entries still queued at once and still competed.
+
+4. **A separate `macos` workflow.** A capacity cancellation in one workflow
+   cannot fail another, so the release gate stays green while the macOS
+   outcome stays completely visible.
+
+So the release gate is the Ubuntu and Windows matrix (both supported Node
+versions), the live-service conformance suite, and the packaging check — the
+jobs that can always be scheduled. The macOS workflow runs the same core
+tests and the end-to-end demo on Node 20 and Node 22.
+
+This is stated plainly because a green run must not be over-read: on a build
+whose macOS run was cancelled for want of a runner, the CI badge is green
+**and macOS was not tested on that build**. Every macOS job that did execute
+on this repository passed. The package is pure JavaScript with no native
+modules and no binaries, so the architecture difference is not one the suite
+can distinguish.
 
 A cancelled job with zero steps is a runner-capacity event, not a test
 result. The distinction is recorded here so that a red run is never mistaken
 for a product defect, and so that a green run is never claimed when a job
 never executed.
+
+---
 
 ## 9. Reproduction
 
@@ -1203,38 +1237,13 @@ never executed.
 npm install
 
 # core
-npm test               A cancelled job with zero steps is a runner-capacity event, not a test
-result. The distinction is recorded here so that a red run is never mistaken
-for a product defect, and so that a green run is never claimed when a job
-never executed.
+npm test                 # 89/89 (7 files)
+#   test/security-audit.test.js   20 checks — the first independent audit's findings
+#   test/cli.test.js               9 checks — the CLI's revocation round trip and cost rule
+npm run demo
 
-### The macOS job is best-effort, and says so
-
-This account cannot reliably be given a macOS runner. Measured on this
-repository: a macOS job that waits more than about fifteen minutes is
-cancelled before it starts - zero steps executed, no runner name - and on
-the Apple Silicon image (`macos-latest`) that cancellation is close to
-routine. The Intel image (`macos-13`) is worse in a different way: it waits
-for a runner indefinitely - thirty-five minutes and more have been observed
-with no runner assigned - which leaves the entire run unfinished. The
-matrix therefore runs on `macos-latest`, whose wait is bounded.
-
-The macOS job therefore carries `continue-on-error: true`. It is still
-dispatched, it still runs the full suite when a runner is available, and
-**its real outcome is still reported** - a genuine macOS failure appears as
-a failed job in the run's job list and is not swallowed. What it no longer
-does is decide whether the run passes.
-
-What gates a release is therefore the Ubuntu and Windows matrix (both
-supported Node versions), the live-service conformance suite, and the
-packaging check - the jobs that can always be scheduled.
-
-This is stated plainly because a green run must not be over-read: on a
-build where the macOS job was cancelled for want of a runner, the run is
-green **and macOS was not tested on that build**. Every macOS job that did
-execute on this repository passed, and the package is pure JavaScript with
-no native modules, so the architecture difference is not one the suite can
-distinguish.         # 127.0.0.1:4520
+# service
+npm run serve            # 127.0.0.1:4520
 npm run smoke            # 75/75 against the running service
 npm run probe            # 14/14 — full lifecycle over HTTP, then find it by the displayed id
 npm run lock:test        # 26/26 — single-instance lock: contention, stale takeover, recovery

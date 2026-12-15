@@ -1,6 +1,7 @@
 # Charter
 
 [![CI](https://github.com/desiremunga/charter/actions/workflows/test.yml/badge.svg)](https://github.com/desiremunga/charter/actions/workflows/test.yml)
+[![macOS](https://github.com/desiremunga/charter/actions/workflows/macos.yml/badge.svg)](https://github.com/desiremunga/charter/actions/workflows/macos.yml)
 [![Node 20+](https://img.shields.io/badge/node-%3E%3D20-5FA04E?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-5FA04E)](https://github.com/desiremunga/charter)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
@@ -512,25 +513,31 @@ Being explicit about the boundary, because the claims above are strong:
 
 ## Continuous integration
 
-The suite runs on **Node 20 and Node 22** across **Ubuntu, Windows and macOS**,
-plus a live-service job (service, integrity, lock, watchdog and MCP
-conformance) and a packaging job that installs the tarball into a clean project
-and runs it.
+The suite runs on **Node 20 and Node 22** across **Ubuntu and Windows**, plus a
+live-service job (service, integrity, lock, watchdog and MCP conformance) and
+a packaging job that installs the tarball into a clean project and runs it.
+That is the release gate, and it is the part that can always be scheduled.
 
-Runs are serialised per branch,Runs are serialised per branch, and macOS is scheduled as its own job rather
-than as matrix entries: in a single matrix the macOS entries are scheduled
-last and this account's macOS runner pool can evict a job that waits too long.
-An evicted job reports `cancelled` with zero steps executed - that is a
-runner-capacity event, not a test failure.
+**macOS runs in its own workflow**, and the reason is specific rather than
+decorative. This account is frequently given no macOS runner at all: a macOS
+job that waits for one is cancelled before it starts, reports `cancelled`,
+executes **zero steps** and is given no runner name. That is a
+runner-capacity event, not a test result — and it cannot be neutralised
+inside the job, because `continue-on-error` covers a job that *fails*, not one
+that is *cancelled*. A separate workflow is the only arrangement in which a
+capacity event cannot turn the release gate red.
 
-Because this account is often given no macOS runner at all - and the Intel
-image waits indefinitely for one, which would leave the run unfinished - the
-macOS job runs on the Apple Silicon image, whose wait is bounded, and is
-**best-effort**: it runs in full whenever a runner is available and its real
-outcome is reported per job, but it does not decide whether the run passes.
-The release gate is the Ubuntu and Windows matrix, the live-service
-conformance suite and the packaging check. A green run therefore does not
-imply macOS was tested on that build - read the job list..js          issue, verify, revoke, delegate, scope check
+Nothing is hidden. Every macOS run is listed with its real conclusion: when
+the job was evicted the run says `cancelled` and executes nothing; when a
+runner was available the suite runs in full, and it has passed every time it
+has been given a runner. A green CI badge therefore does not imply macOS was
+tested on that build — read the macOS workflow's job list for that.
+
+## Layout
+
+```
+src/
+  charter.js          issue, verify, revoke, delegate, scope check
   scope.js            scope pattern parsing and matching
   canonical.js        RFC 8785 canonical JSON
   keys.js             Ed25519 sign/verify
