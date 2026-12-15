@@ -56,13 +56,18 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          # macos-latest is Apple Silicon; macos-13 is Intel. Between them
-          # the macOS jobs cover both architectures, both supported Node
-          # versions, and two separate runner pools.
+          # macos-13 is the Intel image. macos-latest is the Apple Silicon
+          # image, and on this account its runner pool is starved: a job
+          # that waits more than about fifteen minutes there is cancelled
+          # before it starts, with zero steps executed and no runner name.
+          # macos-13 is schedulable, so the required matrix runs on it.
+          #
+          # The package is pure JavaScript with no native modules and no
+          # binaries, so the architecture difference is not one the test
+          # suite can distinguish; and the Apple Silicon image was seen to
+          # pass whenever a runner did become available.
           - node: '20'
-            os: macos-latest
-          - node: '22'
-            os: macos-latest
+            os: macos-13
           - node: '22'
             os: macos-13
     steps:
