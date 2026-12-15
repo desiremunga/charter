@@ -526,6 +526,15 @@ inside the job, because `continue-on-error` covers a job that *fails*, not one
 that is *cancelled*. A separate workflow is the only arrangement in which a
 capacity event cannot turn the release gate red.
 
+The eviction window was **measured**, not assumed: a macOS job that never
+receives a runner is cancelled by the platform after about **15 minutes** —
+observed at 15m10s and at 15m03s — with zero steps executed and no runner
+name. Raising the job's own `timeout-minutes` does not extend that window;
+the limit is platform-side. Two settings make the suite run anyway: the two
+Node versions **take turns** (`max-parallel: 1`) instead of queueing against
+each other for the same scarce runner, and an evicted job is **re-queued**
+with a fresh window, which is how a 2/2 macOS run is obtained.
+
 Nothing is hidden. Every macOS run is listed with its real conclusion: when
 the job was evicted the run says `cancelled` and executes nothing; when a
 runner was available the suite runs in full, and it has passed every time it

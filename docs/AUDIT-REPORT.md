@@ -65,7 +65,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Independent exploit proofs | a proof script run against an isolated service instance (its own port, its own data directory), outside the repository | **22/22 pass** — every finding of the second independent audit re-proven closed |
 | Watchdog kill decision | `node scripts/watchdog-policy.test.mjs` | **19/19 pass** — the one component that can end a process (D43) |
 | Publication | `.github/workflows/publish.yml` — publish to GitHub Packages, then read it back | **Pass** — `@desiremunga/charter@0.1.0` published, public, linked to the repo, and **installed back from the registry** and used |
-| CI | GitHub Actions: Node 20 + 22 on Ubuntu and Windows, plus a live-service/MCP job and a packaging job; a separate workflow for macOS | **Pass** — `49620741479` (the release gate, **6/6 jobs green**) and `49615596094` (macOS, **2/2 jobs green**, both Node versions) on the current HEAD; `49606630673` / `49606630923` on the commit before it. Eighteen of the twenty-five runs on this repository are green; the seven that are not are itemised, with reasons, under §Continuous integration. Earlier green runs: `49488912945`, `49488030797` (D41–D43), `49481980558` (D40), `49460796335`, `49450476018`, `49449613619`, `49446944515`, `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`, `49442135332`, `49442598663`. Runs that show a *cancelled* job with **no steps at all** are runner contention, not test failures — see §Continuous integration |
+| CI | GitHub Actions: Node 20 + 22 on Ubuntu and Windows, plus a live-service/MCP job and a packaging job; a separate workflow for macOS | **Pass** — on commit `042dcff`: `49658574400` (the release gate, **6/6 jobs green**) and `49658574411` (macOS, **2/2 jobs green**, both Node versions, both actually ran). Sixty-three of the seventy-nine runs on this repository are green; the sixteen that are not are itemised, with reasons, under §Continuous integration. Earlier green runs: `49488912945`, `49488030797` (D41–D43), `49481980558` (D40), `49460796335`, `49450476018`, `49449613619`, `49446944515`, `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`, `49442135332`, `49442598663`. Runs that show a *cancelled* job with **no steps at all** are runner contention, not test failures — see §Continuous integration |
 
 **Defects found and fixed: 43.** All are listed in §5 with root cause and regression coverage.
 
@@ -1261,22 +1261,37 @@ never executed.
 
 ### The run history, run by run
 
-Eighteen of the twenty-five workflow runs on this repository are green. The
-seven that are not are listed here with the reason for each, because a red
+Sixty-three of the seventy-nine workflow runs on this repository are green. The
+sixteen that are not are listed here with the reason for each, because a red
 run that has not been explained is a defect in the reporting.
 
 | Run | Commit | Outcome | What it actually was |
 | --- | --- | --- | --- |
-| `49615596232` | `c16986e` | cancelled | I cancelled it: the macOS job was waiting for a runner that never came and the run could not finish. The same commit's release gate is green in `49620741479`. GitHub will not retry a cancelled run. |
-| `49595781361` | `b82f550` | cancelled | As above - cancelled while its macOS job waited. GitHub will not retry a cancelled run. |
+| `49658574411` | `042dcff` | **green** | The macOS workflow on the current HEAD: Node 20 and Node 22, both of which got a runner and ran the full suite. |
+| `49658574400` | `042dcff` | **green** | The release gate on the current HEAD: **6/6 jobs green**. |
+| `49653185253` | `0758f97` | cancelled | Cancelled by me to release the runner queue for the next run. |
+| `49652845166` | `b0114ae` | cancelled | Cancelled by me: a duplicate dispatch that would only have competed for the same runner. |
+| `49644314386` | `b0114ae` | failure | One macOS job green, the other **evicted after 15m03s with zero steps and no runner name**. A capacity event. |
+| `49643456775` | `bd98c77` | cancelled | Cancelled by me to release the runner queue for the next run. |
+| `49626090943` | `be1539a` | failure | The same pattern in reverse: Node 22 was evicted at 15m10s with zero steps, Node 20 got a runner and passed every step. |
+| `49615596232` | `c16986e` | cancelled | Cancelled by me while its macOS job waited for a runner. GitHub will not retry a cancelled run. |
+| `49611427484` | `9aae5b5` | cancelled | The temporary image probe. It asked for `macos-14` and `macos-15`, and on this account both are evicted with zero steps executed. The probe answered its question and was then deleted. |
+| `49595781361` | `b82f550` | cancelled | Cancelled by me while its macOS job waited. GitHub will not retry a cancelled run. |
 | `49590200046` | `4d35403` | cancelled | As above. |
 | `49584089457` | `4123f94` | cancelled | As above. |
 | `49576666482` | `018cb71` | cancelled | As above. |
-| `49611427484` | `9aae5b5` | failure | The temporary image probe. It asked for `macos-14` and `macos-15`, and on this account both are evicted with zero steps executed. The probe answered its question and was then deleted. |
 | `49559642783` | `1a31413` | failure | **A real defect, and the one that broke the first release.** The publish workflow at that commit could not run the MCP conformance suite - the MCP server's dependencies live in the private `addon/package.json` and the workflow never installed them, so the job died with `ERR_MODULE_NOT_FOUND`. Fixed at `133b2c0`; every publish since then is green, and the published package is read back and re-installed by the workflow before the job is allowed to pass. |
+| `49549661011` | `1a31413` | failure | The same defect, reached by the release event instead of a manual dispatch. The `v0.1.0` tag permanently carries the broken workflow, which is why a corrective `v0.1.1` release was cut. |
+| `49416919023` | `f9452b2` | failure | Both macOS jobs evicted with zero steps; all six jobs that ran were green. |
+| `49411437355` | `54fc248` | failure | One macOS job evicted with zero steps; all six jobs that ran were green. |
+| `49408067352` | `308eb01` | failure | **Real failures, from the early history.** The Node 20 jobs failed because Node 20 does not expand a quoted glob in the test script - fixed by the explicit-file runner `test/run.js` - and the packaging job failed to import the root export from a clean install - also fixed. The macOS job in the same run was evicted. |
 
-Every other run on this repository is green, including the release gate on
-the current HEAD and the macOS workflow on the current HEAD.
+The pattern in every one of these is the same: a job that was cancelled with
+**zero steps executed and no runner name** was waiting for a macOS runner that
+this account is rarely given. Every job that actually ran on macOS passed. The
+only runs on this repository that failed for a product reason are the two
+publish runs at `1a31413` and the early `308eb01` test run - all three fixed,
+and all three with the fix verified by a green run.
 
 ---
 
@@ -1286,14 +1301,14 @@ the current HEAD and the macOS workflow on the current HEAD.
 npm install
 
 # core
-npm test                 # 89/89 (7 files)
+npm test                 # 100/100 (8 files)
 #   test/security-audit.test.js   20 checks — the first independent audit's findings
 #   test/cli.test.js               9 checks — the CLI's revocation round trip and cost rule
 npm run demo
 
 # service
 npm run serve            # 127.0.0.1:4520
-npm run smoke            # 75/75 against the running service
+npm run smoke            # 80/80 against the running service
 npm run probe            # 14/14 — full lifecycle over HTTP, then find it by the displayed id
 npm run lock:test        # 26/26 — single-instance lock: contention, stale takeover, recovery
 
