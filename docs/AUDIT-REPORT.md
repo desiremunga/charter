@@ -47,7 +47,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 
 | Surface | Method | Result |
 |---|---|---|
-| Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **60/60 pass** |
+| Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **86/86 pass** across 7 files — 60 pre-existing + 20 security regressions + 6 CLI regressions |
 | End-to-end demo | `node examples/demo.js` | **Pass** — issue → call → refuse → holder-binding → revocation |
 | HTTP service | `node service/smoke.mjs` against a live server | **54/54 pass** |
 | Service integrity | `node service/integrity-probe.mjs` — issue → persist → verify → authorise → refuse → revoke → audit | **14/14 pass** |
@@ -62,7 +62,11 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks, 8 topics |
 | CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green, most recently in run `49435369911` (which includes the single-instance refusal step, §4.3); earlier green runs `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`. The macOS jobs are **intermittently cancelled by the runner** in other runs — a cancelled job has *no steps at all*, which is what distinguishes runner contention from a test failure. See §10 |
 
-**Defects found and fixed during this audit: 11.** All are listed in §5 with root cause and regression coverage. Six of them were found *by this audit*, not by the existing test suite — which is itself a finding (§8).
+**Defects found and fixed: 27.** All are listed in §5 with root cause and regression coverage.
+
+- **D1–D11** were found by this audit against a 60/60 green suite.
+- **D12–D27** came from an **independent read-only audit** by a separate agent. Fifteen of them were reported as findings **C1–C15**; every one was independently reproduced with a proof script *before* anything was changed, and re-proven closed afterwards (§5, "How the independent audit was run").
+- Six of D1–D11 and **all sixteen** of D12–D27 would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
 
 **Outstanding risk (not a defect, a deployment constraint):** the service binds `127.0.0.1:4520` and holds the issuer private key. It must not be exposed off-loopback without authentication. See §6.
 
@@ -267,7 +271,9 @@ The first tells an operator what to do and who is in the way. The second tells t
 
 ## 5. Defects found and fixed
 
-Eight defects were found during this audit. All are fixed, and all carry regression coverage.
+**Twenty-seven** defects were found and fixed. All are fixed, and all carry regression coverage.
+
+D1–D11 were found by this audit. D12–D27 came from an independent read-only audit and were reproduced here before being fixed — see the closing subsection of this section.
 
 ### D1 — Issuer key reloaded from disk as a string, not a Buffer
 **Severity: high. Component: `service/lib/store.js`, `src/keys.js`.**
@@ -453,6 +459,165 @@ It does not say *another Charter service is already running*. It does not name t
 
 **Found by:** enumerating `node.exe` processes and their listening sockets rather than trusting the port that was expected to work. The check that would have caught this — *"is there exactly one Charter service, and is it the one holding the expected port?"* — is now a permanent CI step, and the lock semantics have their own regression suite (§4.3).
 
+### D12 — The signed issuer was never bound to the claimed issuer *(critical)*
+**Severity: critical. Component: `src/charter.js` — `verifySignature()`.**
+
+`verifySignature()` resolved the verification key from `signature.kid` and never checked that the *signed claims* named the same identity as `claims.issuer.did`. The signature therefore proved only "the holder of key K signed these bytes" — it did not prove that the bytes said "the issuer is K".
+
+A holder of **any** key could mint a Charter whose claims named someone else entirely — a different principal, a different delegatee, a different issuer. Every downstream check — who may revoke, whose boundary applies, whose principal is accountable — reads the *claims*, so all of them were decided by an unauthenticated field.
+
+**Fix.** Verification now requires that the signed claims name the actual signing key: `claims.issuer.did` must equal the `did:key` derived from the key that produced the signature, and the signature's `kid` must equal it too. A mismatch is a `bad_signature`/`issuer_mismatch`, not a warning.
+
+**Proven by:** `test/security-audit.test.js` — *C1: a charter whose claims name a different issuer does not verify*, with the honest control in the same test.
+
+### D13 — Revocation authority was read from a self-asserted field *(critical)*
+**Severity: critical. Component: `src/charter.js` — `applyRevocation()`.**
+
+`applyRevocation()` decided who was entitled to revoke a Charter partly from `record.issuer.did` — a field *inside* the signed bytes. The signature proves "key K signed a record that says I am D". It does **not** prove that K belongs to D. Anyone could revoke anyone's Charter by claiming to be its principal: a denial of service on the entire delegation layer.
+
+**Fix.** The revoker is now the key that actually signed (`signature.kid`), and the record's own `issuer.did` must agree with it. A record that names a different revoker is refused. Entitlement is then checked against the *signed* identity: the Charter's issuer, its principal, or its delegatee — never against a self-asserted field.
+
+**Proven by:** `test/security-audit.test.js` — *C2: a revocation signed by an unentitled key is refused* and *C2: a revocation whose record names another revoker is refused*.
+
+### D14 — A delegated child could exceed its parent at issuance
+**Severity: high. Component: `src/charter.js` — `issueCharter()`.**
+
+The parent/child boundary comparison covered `maxSpend` and `maxCalls`, and only when the child supplied the field. It did not compare `allowedMethods` or `dailySpend`, and it inherited the parent's cap rather than refusing a child that *omitted* one — so a child that dropped a cap was silently widened at issuance.
+
+**Fix.** One shared helper (`applyBoundaryAttenuation()`) now applies the parent's boundaries to the child's: it inherits what the child omits and refuses anything wider, across `maxSpend`, `maxCalls`, `allowedMethods` and `dailySpend`, including a currency change. The same helper is used at verification, so the two cannot drift apart.
+
+### D15 — A delegated child could exceed its parent at verification
+**Severity: high. Component: `src/charter.js` — `verifyCharter()`.**
+
+Even with issuance fixed, verification compared only the boundaries it happened to look at. A child that *omitted* a boundary its parent set claimed an unbounded permission — and a verifier that only compares present fields cannot see the absence.
+
+**Fix.** `assertBoundaryAttenuation()` refuses a child that exceeds the parent on **any** boundary, and refuses a child that omits one the parent sets. A properly issued child already carries the inherited cap, so a legitimate chain still verifies.
+
+**Proven by:** `test/security-audit.test.js` — *C3*, *C4* (wider and omitted), with *C4: a properly attenuated child still verifies* as the control.
+
+### D16 — The cumulative spend cap never applied
+**Severity: high. Component: `src/hypercycle/guard.js` — `enforceCharter()`.**
+
+`enforceCharter()` defaulted its `ledger` parameter to a **fresh** `BudgetLedger()`. A caller's cumulative spend is only meaningful if the ledger survives between calls, so with the default every call started from zero: the per-call cap was enforced and the cumulative cap never was. The cap that matters — the one that stops an agent draining an allowance over many small calls — was inert.
+
+**Fix.** The default is a single process-wide `DEFAULT_LEDGER`, keyed by delegation id, so cumulative caps hold for a caller that does not know to pass a ledger in. The ledger is also **bounded** (`maxEntries`, oldest evicted first), so a stream of one-off delegation ids cannot grow it without limit.
+
+**Proven by:** `test/security-audit.test.js` — *C5: the cumulative spend cap holds across calls without an explicit ledger*.
+
+### D17 — Unsafe cost and currency arithmetic
+**Severity: high. Component: `src/hypercycle/guard.js`, `src/charter.js` — `checkScope()`.**
+
+A cost that was not a finite number reached numeric comparisons. In the guard, `cost > boundaries.maxSpend.amount` with a **string** cost is false (JavaScript coerces, and `"60" > 100` is false), so a string cost skipped the cap entirely and then poisoned the ledger's running total with string concatenation. In `checkScope()`, `Number(cost)` turned `"abc"` into `NaN`, and `NaN` compares false against every limit — the same bypass by a different route.
+
+Currency was never checked at all: a cap expressed in USDC could be spent in EUR.
+
+**Fix.** A cost must be a finite, non-negative **number** or the call is refused (`invalid_cost`). The call currency must equal the currency of the cap (`currency_mismatch`) — for both `maxSpend` and `dailySpend`. The ledger accepts only finite non-negative numbers.
+
+**Proven by:** `test/security-audit.test.js` — *C6: a non-numeric cost is refused*, *C6: a cost in a different currency is refused*, *C15: a non-numeric cost is refused by checkScope too*.
+
+### D18 — `..` in a request path escaped the scope
+**Severity: high. Component: `src/hypercycle/guard.js`.**
+
+The scope check compared the request path against the Charter's pattern **literally**. A path carrying `..` therefore matched a pattern that authorised the subtree it travelled out of: `/aim/0/mail/../payments/transfer` satisfied `hypercycle://*/aim/*/mail/**` — while the router, which resolves `..`, actually served `/aim/0/payments/transfer`.
+
+**Fix.** The scope check runs against the **resolved** path (`normalisePath()` / `normaliseResourceUri()`), which resolves `.` and `..` while leaving the scheme and authority untouched. The holder attestation still covers the **raw** path, because that is what the caller actually asked for: authority to call and permission to perform are different questions.
+
+**Proven by:** `test/security-audit.test.js` — *C7: a path carrying .. cannot escape its scope*, plus the normalisation unit checks.
+
+### D19 — The multi-method scope form authorised everything
+**Severity: medium. Component: `src/scope.js` — `parseScopePattern()`.**
+
+`scopePattern()` emits `...#method=GET,POST` for more than one method. The parser read `#method=GET,POST` as a **literal fragment** with no method constraint at all — so a pattern that looked like it constrained two methods in fact authorised every method.
+
+**Fix.** The parser understands the `method=` form and turns it into a real method set, and an empty method list is a pattern error.
+
+**Proven by:** `test/security-audit.test.js` — *C8: scopePattern with several methods parses into a method constraint* and *C8: a multi-method pattern does not admit an unlisted method*.
+
+### D20 — The client hashed a body it never sent
+**Severity: medium. Component: `src/hypercycle/client.js`.**
+
+The client computed `hashBody(JSON.stringify(payload))` for every method, but only sent a body for POST and PUT. A GET or DELETE therefore committed the signature to a hash the node would never reproduce — the node hashes the empty body it received — and **every charter call on a bodiless method failed to verify**.
+
+**Fix.** The client hashes the body it actually sends: `hashBody(sendsBody ? bodyString : '')`, where `sendsBody` is `POST || PUT`.
+
+### D21 — The CLI ignored the revocation set *(fail-open)*
+**Severity: medium. Component: `bin/charter.js` — `verify`.**
+
+`charter verify --revoked revoked.json` passed the raw JSON object to `verifyCharter()`, which expects a revocation **set** (`Map` or `Set`). It looked for a `.has` method, found none, and treated the Charter as live: **a revoked Charter verified as valid.** The CLI's own revocation file could not be read back by the CLI that wrote it.
+
+**Fix.** The revocation file is now parsed into a proper revocation set — each entry applied through `applyRevocation()`, so a malformed or unauthorised entry is reported rather than ignored — and the result is passed to `verifyCharter()`. The verify output also states `revoked` explicitly.
+
+**Proven by:** the CLI round-trip check (14/14) — *C10 verify of a REVOKED charter fails*.
+
+### D22 — The CLI wrote a revocation file the library could not read
+**Severity: medium. Component: `bin/charter.js` — `revoke`.**
+
+The CLI flattened the record and the signature into one object (`{version, delegationId, ..., issuer, signature}`), but `applyRevocation()` consumes `{record, signature}`. The file was unreadable by the very API it was meant to feed.
+
+**Fix.** The CLI writes the `{record, signature}` shape, and self-checks before writing: the revocation is applied against the Charter, and a key that is not entitled to revoke it is refused rather than written.
+
+### D23 — The CLI minted a revocation whose key did not match its signature
+**Severity: medium. Component: `src/charter.js` — `revokeCharter()`, `bin/charter.js`.**
+
+The CLI passed the *Charter's* kid to `revokeCharter()`, so a delegatee revoking with its own key produced a record whose `signature.kid` named the **issuer** while the signature was made with the delegatee's key — a record that could never verify.
+
+**Fix.** `revokeCharter()` now always derives the kid from the key that actually signs, and refuses outright (`key_mismatch`) when a declared revoker is not that key. The CLI passes no declared revoker and lets the key speak for itself.
+
+### D24 — The CLI mishandled keys and printed a private key to stdout
+**Severity: medium. Component: `bin/charter.js`.**
+
+Three problems in one place:
+- `--issuer-key` was accepted but never produced an issuer DID, so the documented flag could not issue anything.
+- A generated issuer key was printed **on stdout** — the same stream as the Charter — so it leaked into logs and made the output unparseable as JSON.
+- The seed was decoded with a lenient base64url decode that skips characters it does not recognise, so a mangled key could still decode to 32 bytes and be used.
+
+**Fix.** The DID is derived from a supplied seed; the generated key goes to **stderr**; stdout stays pure JSON; and the seed must match a strict base64url charset before it is decoded.
+
+**Proven by:** the CLI round-trip check — *C13 issuer DID derived from the supplied key*, *C13 generated key is not on stdout*, *C13 stdout is pure JSON*.
+
+### D25 — A deeply nested envelope overflowed the stack as a `RangeError`
+**Severity: medium. Component: `src/canonical.js`, `src/charter.js`.**
+
+The canonicaliser recursed without limit, so a hostile claims object nested thousands of levels deep overflowed the stack. The overflow escaped as a `RangeError`, which is **not** a `CharterError` — node code that switches on `err.code` mis-classified a hostile envelope as an internal fault, and a `RangeError` is not something a `catch (e) { if (e.code === ...) }` guard was written for.
+
+**Fix.** `canonicalize()` has a depth limit (`MAX_CANONICAL_DEPTH = 64`) and raises a `TypeError`. `verifySignature()` catches a canonicalisation failure and re-raises it as a `CharterError`, so the whole documented API throws only `CharterError`.
+
+**Proven by:** `test/security-audit.test.js` — *C14: a deeply nested claims object fails as an error, not a stack overflow* and *C14: a charter whose claims cannot be canonicalised is a charter error*.
+
+### D26 — Raw errors escaped the documented `CharterError` API
+**Severity: low. Component: `src/charter.js` — `checkScope()`.**
+
+`checkScope()` passed the claim scope straight to the scope engine, which throws a plain `Error` for a malformed pattern. A function documented to throw `CharterError` only threw something else.
+
+**Fix.** `checkScope()` validates the scope shape and wraps the engine call, so a malformed pattern is an `invalid_claim` `CharterError`.
+
+**Proven by:** `test/security-audit.test.js` — *C15: a malformed scope pattern surfaces as a charter error*.
+
+### D27 — The signed-header order depended on the locale
+**Severity: low. Component: `src/hypercycle/protocol.js`.**
+
+`buildSignedHeaders()` sorted the header names with `localeCompare`, which is locale/ICU dependent. Two nodes under different locales could compute different signed-header strings for the same request, so a request could verify on one node and fail on another.
+
+**Fix.** The sort is now the default `Array#sort`, which compares UTF-16 code units — the order the wire format specifies and the order the node computes.
+
+**Proven by:** `test/security-audit.test.js` — *P3: the signed header order does not depend on the locale*.
+
+---
+
+### How the independent audit was run, and what it changed
+
+The sixteen defects above (**D12–D27**) were not found by this audit's own test suite. They came from an **independent read-only audit** of the codebase by a separate agent, which reported fifteen confirmed findings (**C1–C15**; D27 was found by this audit while reading the protocol code).
+
+**A delegated report is a lead, not a finding.** Every serious finding was therefore **reproduced locally before anything was changed** — each with a proof script written *outside* the repository, so the repository was never touched by the audit. Three of the four first proof attempts came back wrong:
+
+- the C3 proof named the wrong child issuer, so it did not reproduce; corrected, it reproduced;
+- the holder-attestation proof passed the already-stringified context into `signHolderAttestation()` instead of the context object, so it did not reproduce; corrected, it did;
+- the ESM proof imported absolute Windows paths as bare specifiers, which do not resolve.
+
+Only then were the fixes applied. That discipline is why the defect list below is trustworthy: **every entry was proven to be exploitable before it was fixed, and re-proven to be closed afterwards.** The proof scripts live in the Hermes scratch directory, outside the repository, and the repository was verifiably clean (`git status --porcelain` empty) throughout the audit.
+
+The honest conclusion: **the previous audit's conclusion was wrong.** It reported "11 defects fixed, six of them found by the audit" on a suite that was 60/60 green. A green unit suite is not evidence of correctness — it is evidence that the tested cases pass. Sixteen defects lived in exactly the paths the suite did not exercise.
+
 ---
 
 ## 6. Risk register
@@ -525,7 +690,7 @@ Both agents that already carry a `boxAccess` list were granted the box: `agent-l
 
 ## 8. Findings about the test strategy
 
-**The unit suite alone was not sufficient, and the audit proved it.** Six of the eleven defects (D1, D2, D3, D9, D10, D11) would have shipped with a green unit suite. They were caught because the audit added conformance layers that exercise the *whole* system the way a user does:
+**The unit suite alone was not sufficient, and the audit proved it — twice.** Six of the first eleven defects (D1, D2, D3, D9, D10, D11) would have shipped with a green unit suite, and then so did **all sixteen** of the independent audit's findings (D12–D27), on a suite that was 60/60 green. They were caught because the audit added conformance layers that exercise the *whole* system the way a user does:
 
 1. **`service/smoke.mjs` — 54 assertions** against a live HTTP server: real issuance, real delegation chains, real attenuation refusals, real revocation, real CORS enforcement, real static-file containment, real audit-trail content, and the full identifier-alias matrix.
 2. **`service/integrity-probe.mjs` — 14 assertions** that walk a single charter through the whole lifecycle over HTTP — issue → persist → verify → authorise → refuse → revoke → audit — and then find that charter again *by the identifier the ledger displays*. This layer caught D9.
@@ -550,7 +715,9 @@ There is a third pattern worth naming, because it nearly cost a real defect. Two
 npm install
 
 # core
-npm test                 # 60/60
+npm test                 # 86/86 (7 files)
+#   test/security-audit.test.js   20 checks — the independent audit's findings
+#   test/cli.test.js               6 checks — the CLI's revocation round trip
 npm run demo
 
 # service

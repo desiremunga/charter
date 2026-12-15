@@ -93,14 +93,14 @@ test('a revocation derives its kid from the signing key when none is given', () 
   assert.equal(set.has(charter.claims.delegationId), true);
 });
 
-test('a revocation whose kid does not match its signing key is rejected', () => {
+test('a revocation whose kid does not match its signing key is refused', () => {
   const { charter, principal } = setup();
   const other = generateKeyPair();
-  // Sign with the principal's key but claim a different kid.
-  const revocation = revokeCharter(charter, principal.privateKey, other.did);
+  // Declaring a revoker that is not the signing key must not mint a
+  // record whose signature can never verify.
   assert.throws(
-    () => applyRevocation(revocation, new Map(), charter),
-    (e) => e.code === 'bad_signature' || e.code === 'unauthorised_revocation',
+    () => revokeCharter(charter, principal.privateKey, other.did),
+    (e) => e.code === 'key_mismatch',
   );
 });
 

@@ -233,7 +233,7 @@ mcp://tool/*#POST                any tool, POST only
 
 ## Security properties
 
-Verified by the test suite (60 tests, all passing):
+Verified by the test suite (**86 tests across 7 files, all passing** — 60 original, 20 security regressions from the independent audit, 6 CLI regressions):
 
 | Property | Enforced by |
 |---|---|
@@ -260,6 +260,37 @@ Verified by the test suite (60 tests, all passing):
 | **Another agent cannot reuse the Charter** | holder attestation over the request context |
 | The Charter cannot be swapped in flight | Protocol V2 signature covers `tx-charter` |
 | A revocation's `kid` always names its actual signing key | kid derived from the key |
+| **The signed claims name the key that actually signed** | issuer binding at verification |
+| **Revocation authority comes from the signing key**, never a self-asserted field | revocation authority check |
+| A delegated charter cannot widen **any** boundary — including by *omitting* one | attenuation at issuance **and** verification |
+| **Cumulative** spend is capped even without an explicit ledger | shared, bounded budget ledger |
+| A non-numeric or negative cost is rejected | cost validation |
+| A cost in a different currency than the cap is rejected | currency check |
+| A path carrying `..` cannot escape its scope | path normalisation before the scope check |
+| A multi-method scope pattern constrains the methods it names | scope parser |
+| A bodiless call (GET/DELETE) verifies | the client hashes the body it actually sends |
+| **The CLI cannot report a revoked charter as valid** | the revocation file is applied as a set |
+| The CLI's revocation file is readable by the library | the `{record, signature}` shape |
+| An unentitled revoker is refused by the CLI | self-check before writing |
+| A generated private key never reaches stdout | the key goes to stderr |
+| A hostile, deeply nested envelope fails as a charter error | canonicalisation depth limit |
+| The signed-header order is locale-independent | UTF-16 code unit sort |
+
+### The independent audit
+
+Sixteen further defects (**D12–D27** in `docs/AUDIT-REPORT.md`) were found by an
+independent read-only audit and are now fixed and regression-tested. The two
+serious ones were **forgeries**:
+
+- the signed claims could name a **different issuer** than the key that signed
+  them, so anyone with any key could mint a Charter impersonating anyone;
+- revocation authority was read from a **self-asserted field** inside the
+  signed bytes, so anyone could revoke anyone's Charter.
+
+Every finding was **reproduced with a proof script before anything was
+changed**, and re-proven closed afterwards. The proof scripts live outside the
+repository; the repository was verifiably clean throughout. A green unit suite
+is not evidence of correctness — it is evidence that the tested cases pass.
 
 ---
 

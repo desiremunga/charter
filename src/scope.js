@@ -72,9 +72,25 @@ export function parseScopePattern(pattern) {
   // A trailing "#method" on the authority-less form (e.g. "mcp://tool#POST")
   // is not a fragment but a method constraint.
   let methods = [];
-  if (fragment && /^[A-Z]+$/i.test(fragment) && METHOD_ALIASES[fragment.toUpperCase()]) {
-    methods = [METHOD_ALIASES[fragment.toUpperCase()]];
-    fragment = null;
+  if (fragment) {
+    // The multi-method form emitted by scopePattern: "method=POST,GET".
+    //
+    // Without this, that form parses as a LITERAL FRAGMENT with no method
+    // constraint at all - so a pattern built by the helper authorised every
+    // method while looking like it constrained two.
+    if (/^method=/i.test(fragment)) {
+      const list = fragment
+        .slice('method='.length)
+        .split(',')
+        .map((m) => m.trim())
+        .filter((m) => m.length > 0);
+      if (list.length === 0) throw new Error(`scope pattern has an empty method list: ${pattern}`);
+      methods = list.map((m) => METHOD_ALIASES[m.toUpperCase()] ?? m.toUpperCase());
+      fragment = null;
+    } else if (/^[A-Z]+$/i.test(fragment) && METHOD_ALIASES[fragment.toUpperCase()]) {
+      methods = [METHOD_ALIASES[fragment.toUpperCase()]];
+      fragment = null;
+    }
   }
 
   return { scheme, authority, segments, fragment, methods, raw: pattern };

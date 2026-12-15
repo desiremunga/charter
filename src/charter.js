@@ -107,6 +107,122 @@ function normaliseBoundaries(boundaries = {}) {
  * @param {number} [args.now]                  clock override for tests
  * @returns {object} Charter envelope
  */
+/* ------------------------------------------------------------- boundaries */
+
+/**
+ * The boundary keys a delegation may narrow.
+ *
+ * Every one of these has to be compared against the parent. Leaving one out
+ * is not a smaller rule - it is an unbounded one, because a child that omits
+ * a cap the parent sets is claiming "no limit".
+ */
+const ATTENUATED_BOUNDARY_KEYS = ['maxSpend', 'maxCalls', 'allowedMethods', 'dailySpend'];
+
+/**
+ * Apply the parent's boundaries to a child's, inheriting what the child
+ * omits and refusing anything wider.
+ *
+ * Used at ISSUANCE, where the result becomes the child's signed claims.
+ *
+ * @param {object} parentB
+ * @param {object} childB
+ * @returns {object} the child's effective boundaries
+ */
+function applyBoundaryAttenuation(parentB = {}, childB = {}) {
+  const out = { ...childB };
+
+  if (parentB.maxSpend) {
+    if (!out.maxSpend) {
+      out.maxSpend = { ...parentB.maxSpend };
+    } else {
+      if (out.maxSpend.amount > parentB.maxSpend.amount) {
+        throw new CharterError('boundary_escalation', 'maxSpend exceeds the parent charter');
+      }
+      if (out.maxSpend.currency !== parentB.maxSpend.currency) {
+        throw new CharterError('boundary_escalation', 'maxSpend currency differs from the parent charter');
+      }
+    }
+  }
+
+  if (parentB.maxCalls !== undefined) {
+    if (out.maxCalls === undefined) out.maxCalls = parentB.maxCalls;
+    else if (out.maxCalls > parentB.maxCalls) {
+      throw new CharterError('boundary_escalation', 'maxCalls exceeds the parent charter');
+    }
+  }
+
+  if (parentB.allowedMethods) {
+    if (!out.allowedMethods) {
+      out.allowedMethods = [...parentB.allowedMethods];
+    } else {
+      const allowed = new Set(parentB.allowedMethods.map((m) => String(m).toUpperCase()));
+      const widened = out.allowedMethods.filter((m) => !allowed.has(String(m).toUpperCase()));
+      if (widened.length > 0) {
+        throw new CharterError('boundary_escalation', 'allowedMethods widens the parent charter', { widened });
+      }
+    }
+  }
+
+  if (parentB.dailySpend) {
+    if (!out.dailySpend) {
+      out.dailySpend = { ...parentB.dailySpend };
+    } else {
+      if (out.dailySpend.amount > parentB.dailySpend.amount) {
+        throw new CharterError('boundary_escalation', 'dailySpend exceeds the parent charter');
+      }
+      if (out.dailySpend.currency !== parentB.dailySpend.currency) {
+        throw new CharterError('boundary_escalation', 'dailySpend currency differs from the parent charter');
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Refuse a delegated charter whose boundaries exceed its parent's.
+ *
+ * Used at VERIFICATION, where the claims are already signed and cannot be
+ * rewritten. A child that omits a boundary the parent sets is claiming an
+ * unbounded permission, so it is refused rather than silently inheriting:
+ * a properly issued child already carries the inherited cap.
+ *
+ * @param {object} parentB
+ * @param {object} childB
+ */
+function assertBoundaryAttenuation(parentB = {}, childB = {}) {
+  for (const key of ATTENUATED_BOUNDARY_KEYS) {
+    const parentVal = parentB[key];
+    if (parentVal === undefined || parentVal === null) continue;
+    const childVal = childB[key];
+    if (childVal === undefined || childVal === null) {
+      throw new CharterError(
+        'boundary_escalation',
+        `the delegated charter omits ${key}, which its parent sets`,
+        { key, parent: parentVal },
+      );
+    }
+    if (key === 'maxSpend' || key === 'dailySpend') {
+      if (childVal.amount > parentVal.amount) {
+        throw new CharterError('boundary_escalation', `${key} exceeds the parent charter`);
+      }
+      if (childVal.currency !== parentVal.currency) {
+        throw new CharterError('boundary_escalation', `${key} currency differs from the parent charter`);
+      }
+    } else if (key === 'maxCalls') {
+      if (childVal > parentVal) {
+        throw new CharterError('boundary_escalation', `${key} exceeds the parent charter`);
+      }
+    } else if (key === 'allowedMethods') {
+      const allowed = new Set(parentVal.map((m) => String(m).toUpperCase()));
+      const widened = childVal.filter((m) => !allowed.has(String(m).toUpperCase()));
+      if (widened.length > 0) {
+        throw new CharterError('boundary_escalation', 'allowedMethods widens the parent charter', { widened });
+      }
+    }
+  }
+}
+
 export function issueCharter(args = {}) {
   const {
     principalDid,
@@ -170,24 +286,8 @@ export function issueCharter(args = {}) {
     }
     finalScope = attenuated;
 
-    const parentBoundaries = parent.claims.boundaries ?? {};
-    if (parentBoundaries.maxSpend && finalBoundaries.maxSpend) {
-      if (finalBoundaries.maxSpend.amount > parentBoundaries.maxSpend.amount) {
-        throw new CharterError('boundary_escalation', 'maxSpend exceeds the parent charter');
-      }
-      if (finalBoundaries.maxSpend.currency !== parentBoundaries.maxSpend.currency) {
-        throw new CharterError('boundary_escalation', 'maxSpend currency differs from the parent charter');
-      }
-    } else if (parentBoundaries.maxSpend && !finalBoundaries.maxSpend) {
-      // Inheriting the parent's cap is the safe default.
-      finalBoundaries.maxSpend = { ...parentBoundaries.maxSpend };
-    }
-    if (parentBoundaries.maxCalls !== undefined) {
-      if (finalBoundaries.maxCalls === undefined) finalBoundaries.maxCalls = parentBoundaries.maxCalls;
-      else if (finalBoundaries.maxCalls > parentBoundaries.maxCalls) {
-        throw new CharterError('boundary_escalation', 'maxCalls exceeds the parent charter');
-      }
-    }
+    // One helper for issuance and verification, so the two cannot drift.
+    finalBoundaries = applyBoundaryAttenuation(parent.claims.boundaries ?? {}, finalBoundaries);
     if (resolvedExpiry > parent.claims.expiresAt) {
       throw new CharterError('expiry_escalation', 'a delegated charter may not outlive its parent');
     }
@@ -249,6 +349,24 @@ export function verifySignature(charter) {
   const pub = ed25519PublicKeyFromDid(signature.kid);
   if (!pub) throw new CharterError('unknown_issuer', `issuer key is not a verifiable did:key: ${signature.kid}`);
 
+  // The signed claims must name the signer.
+  //
+  // Without this, `claims.issuer.did` is a self-assertion: anyone can sign a
+  // charter that CLAIMS to have been issued by somebody else. The delegation
+  // rule below compares the parent's delegatee against `claims.issuer.did`,
+  // so an unbound field there lets a stranger mint a chain that reads as
+  // "issued by the victim" while being signed by the stranger. The issuer
+  // identity in the claims is the whole point of the field, so bind it to
+  // the key that actually signed.
+  const claimedIssuer = claims.issuer?.did;
+  if (claimedIssuer && claimedIssuer !== signature.kid) {
+    throw new CharterError(
+      'issuer_mismatch',
+      'the charter claims a different issuer than the one that signed it',
+      { claimedIssuer, signer: signature.kid },
+    );
+  }
+
   let sigBytes;
   try {
     sigBytes = Buffer.from(signature.value, 'base64url');
@@ -256,7 +374,17 @@ export function verifySignature(charter) {
     throw new CharterError('malformed', 'signature.value is not valid base64url');
   }
 
-  if (!verify(pub, canonicalBytes(claims), sigBytes)) {
+  // A claims object the canonicaliser refuses (too deeply nested, a
+  // non-finite number) must surface as a charter error, not as a raw
+  // TypeError or a RangeError from a stack overflow.
+  let signedBytes;
+  try {
+    signedBytes = canonicalBytes(claims);
+  } catch (err) {
+    throw new CharterError('malformed', `the charter claims cannot be canonicalised: ${err.message}`);
+  }
+
+  if (!verify(pub, signedBytes, sigBytes)) {
     throw new CharterError('bad_signature', 'charter signature does not verify against the issuer key');
   }
 
@@ -300,7 +428,15 @@ export function verifyCharter(charter, opts = {}) {
   if (!Array.isArray(claims.scope) || claims.scope.length === 0) {
     throw new CharterError('malformed', 'charter scope must be a non-empty array');
   }
-  claims.scope.forEach((s) => parseScopePattern(s));
+  // A malformed pattern is a charter error, not a raw scope error leaking
+  // out of a function documented to throw CharterError only.
+  claims.scope.forEach((s) => {
+    try {
+      parseScopePattern(s);
+    } catch (err) {
+      throw new CharterError('invalid_claim', `invalid scope pattern "${s}": ${err.message}`);
+    }
+  });
 
   if (!claims.principal?.did || !claims.delegatee?.did) {
     throw new CharterError('malformed', 'charter must name both a principal and a delegatee');
@@ -333,6 +469,17 @@ export function verifyCharter(charter, opts = {}) {
     if (!parent) {
       throw new CharterError('chain_broken', 'parent charter not found', { parentDelegationId: claims.parentDelegationId });
     }
+    // The resolver's ANSWER must be the charter the child NAMED. Without
+    // this, a resolver that returns the wrong charter silently substitutes
+    // it: the chain reports a parent the child never referenced, and the
+    // revoked status and boundaries of the NAMED parent are never consulted.
+    if (parent.claims?.delegationId !== claims.parentDelegationId) {
+      throw new CharterError(
+        'chain_invalid',
+        'the resolved parent is not the charter this charter names',
+        { named: claims.parentDelegationId, resolved: parent.claims?.delegationId ?? null },
+      );
+    }
     // The parent must itself be valid — including its own chain. Passing
     // resolveParent through means a three-level chain is verified all the
     // way up, not just one link.
@@ -351,15 +498,10 @@ export function verifyCharter(charter, opts = {}) {
         throw new CharterError('scope_escalation', 'delegated scope exceeds the parent charter', { scope: s });
       }
     }
-    const pb = parentClaims.boundaries ?? {};
-    const cb = claims.boundaries ?? {};
-    if (pb.maxSpend && cb.maxSpend) {
-      if (cb.maxSpend.amount > pb.maxSpend.amount) throw new CharterError('boundary_escalation', 'delegated maxSpend exceeds the parent');
-      if (cb.maxSpend.currency !== pb.maxSpend.currency) throw new CharterError('boundary_escalation', 'delegated maxSpend currency differs from the parent');
-    }
-    if (pb.maxCalls !== undefined && cb.maxCalls !== undefined && cb.maxCalls > pb.maxCalls) {
-      throw new CharterError('boundary_escalation', 'delegated maxCalls exceeds the parent');
-    }
+    // The child may never exceed the parent on ANY boundary, including the
+    // ones that used to be skipped. A child that omits a boundary its parent
+    // sets is claiming an unbounded permission, so it is refused.
+    assertBoundaryAttenuation(parentClaims.boundaries ?? {}, claims.boundaries ?? {});
     if (claims.expiresAt > parentClaims.expiresAt) {
       throw new CharterError('expiry_escalation', 'delegated charter outlives its parent');
     }
@@ -383,7 +525,19 @@ export function checkScope(charter, call) {
   if (!resourceUri) throw new CharterError('invalid_call', 'resourceUri is required');
 
   const claims = charter.claims;
-  const matched = findMatchingScope(claims.scope, resourceUri, method);
+  if (!Array.isArray(claims.scope) || claims.scope.length === 0) {
+    throw new CharterError('malformed', 'charter scope must be a non-empty array');
+  }
+  // A malformed pattern must surface as a charter error. The scope engine
+  // throws a plain Error, which escapes this function and is not a
+  // CharterError, so node code that switches on `err.code` mis-classifies
+  // a malformed charter as an internal fault.
+  let matched;
+  try {
+    matched = findMatchingScope(claims.scope, resourceUri, method);
+  } catch (err) {
+    throw new CharterError('invalid_claim', `the charter carries an invalid scope pattern: ${err.message}`);
+  }
   if (!matched) {
     throw new CharterError('scope_violation', 'the call is outside the charter scope', {
       resourceUri,
@@ -406,8 +560,16 @@ export function checkScope(charter, call) {
     }
   }
 
-  if (cost !== null && cost !== undefined && boundaries.maxSpend) {
-    if (Number(cost) > boundaries.maxSpend.amount) {
+  if (cost !== null && cost !== undefined) {
+    // A cost that is not a finite number must never reach a comparison.
+    // `Number('abc')` is NaN, and NaN compares false against every
+    // limit, so a string cost slipped past the cap entirely.
+    if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) {
+      throw new CharterError('invalid_cost', 'the call cost must be a finite, non-negative number', {
+        cost: typeof cost === 'number' ? cost : String(cost),
+      });
+    }
+    if (boundaries.maxSpend && cost > boundaries.maxSpend.amount) {
       throw new CharterError('budget_violation', 'the call cost exceeds the charter maxSpend', {
         cost,
         maxSpend: boundaries.maxSpend,
@@ -432,7 +594,17 @@ export function revokeCharter(charter, issuerPrivateKey, issuerDid = null, reaso
   if (!charter?.claims?.delegationId) throw new CharterError('malformed', 'charter must carry a delegationId');
   // The kid MUST be the did:key of the key that actually signed, otherwise
   // the record is unverifiable (or, worse, verifiable against the wrong key).
-  const kid = issuerDid ?? didFromPrivateKey(issuerPrivateKey);
+  // The kid is derived from the key that ACTUALLY signs. A caller-declared
+  // revoker that is not that key is refused outright, rather than minting
+  // a record whose signature can never verify.
+  const kid = didFromPrivateKey(issuerPrivateKey);
+  if (issuerDid && issuerDid !== kid) {
+    throw new CharterError(
+      'key_mismatch',
+      'the declared revoker does not match the key that signs the revocation',
+      { declared: issuerDid, signingKey: kid },
+    );
+  }
   const record = {
     version: 'charter-revocation/1',
     delegationId: charter.claims.delegationId,
@@ -481,15 +653,36 @@ export function applyRevocation(revocation, set = new Map(), charter = null) {
     throw new CharterError('bad_signature', 'revocation signature does not verify');
   }
 
+  // Authority is decided by the key that ACTUALLY SIGNED, not by a field
+  // the signer chose.
+  //
+  // `record.issuer.did` is inside the signed bytes, so the signature only
+  // proves "the holder of key K signed a record that says I am D". It does
+  // not prove that K belongs to D. Reading authority out of that field lets
+  // anyone revoke anyone's charter by simply claiming to be the principal -
+  // a denial of service on the whole delegation layer.
+  //
+  // The revoker is `signature.kid`. The record's own issuer field must
+  // agree with it, so a record cannot claim one identity and be signed by
+  // another.
+  const revokerDid = signature.kid;
+  if (record.issuer?.did && record.issuer.did !== revokerDid) {
+    throw new CharterError(
+      'malformed',
+      'the revocation names a different revoker than the one that signed it',
+      { claimed: record.issuer.did, signer: revokerDid },
+    );
+  }
+
   const authorised = new Set([
     charter.signature?.kid,
     charter.claims?.issuer?.did,
     charter.claims?.principal?.did,
     charter.claims?.delegatee?.did,
   ].filter(Boolean));
-  if (!authorised.has(record.issuer?.did)) {
+  if (!authorised.has(revokerDid)) {
     throw new CharterError('unauthorised_revocation', 'the revoker is not entitled to revoke this charter', {
-      revoker: record.issuer?.did ?? null,
+      revoker: revokerDid,
       authorised: [...authorised],
     });
   }

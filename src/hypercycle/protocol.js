@@ -27,7 +27,13 @@ export function buildSignedHeaders(headers, hashedBody) {
   const excluded = ['tx-signature', 'tx-id', 'tx-value'];
   const keys = Object.keys(headers).filter(
     (k) => (k.startsWith('tx-') || k === 'currency-type') && !excluded.includes(k),
-  ).sort((a, b) => a.localeCompare(b));
+    // UTF-16 code unit order, NOT localeCompare.
+    //
+    // localeCompare is locale/ICU dependent, so two nodes under different
+    // locales can compute different signed-header strings for the same
+    // request. Default Array#sort compares UTF-16 code units, which is
+    // what the wire format specifies and what the node does.
+  ).sort();
   let out = keys.map((k) => `${k}: ${headers[k]}`).join('\n');
   if (hashedBody) out += `\nhash-body: ${hashedBody}`;
   return out;

@@ -10,7 +10,21 @@
  * can hash these bytes without re-deriving a different preimage.
  */
 
-function canonicalize(value) {
+/**
+ * Maximum nesting depth.
+ *
+ * The canonicaliser recurses, so an attacker-supplied envelope nested
+ * thousands of levels deep would overflow the stack. The overflow escapes
+ * as a RangeError, which is not a CharterError, so a node switching on
+ * `err.code` mis-classifies a hostile envelope as an internal fault. A
+ * depth limit turns it into an ordinary, catchable error.
+ */
+export const MAX_CANONICAL_DEPTH = 64;
+
+function canonicalize(value, depth = 0) {
+  if (depth > MAX_CANONICAL_DEPTH) {
+    throw new TypeError(`cannot canonicalize a value nested deeper than ${MAX_CANONICAL_DEPTH}`);
+  }
   if (value === null) return 'null';
 
   const t = typeof value;
@@ -23,14 +37,14 @@ function canonicalize(value) {
   if (t === 'string') return JSON.stringify(value);
   if (t === 'bigint') return JSON.stringify(value.toString());
   if (Array.isArray(value)) {
-    return '[' + value.map((v) => canonicalize(v === undefined ? null : v)).join(',') + ']';
+    return '[' + value.map((v) => canonicalize(v === undefined ? null : v, depth + 1)).join(',') + ']';
   }
   if (t === 'object') {
     const keys = Object.keys(value)
       .filter((k) => value[k] !== undefined)
       // Default Array#sort compares UTF-16 code units, which is what RFC 8785 wants.
       .sort();
-    const parts = keys.map((k) => JSON.stringify(k) + ':' + canonicalize(value[k]));
+    const parts = keys.map((k) => JSON.stringify(k) + ':' + canonicalize(value[k], depth + 1));
     return '{' + parts.join(',') + '}';
   }
   throw new TypeError('cannot canonicalize a value of type ' + t);

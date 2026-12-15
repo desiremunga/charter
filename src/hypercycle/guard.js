@@ -30,13 +30,25 @@ import { bodyHash, decodeCharterHeader, verifyHolderAttestation } from './transp
  * persist it, but the accounting semantics are the same.
  */
 export class BudgetLedger {
-  constructor() {
+  /**
+   * @param {object} [opts]
+   * @param {number} [opts.maxEntries] bound on distinct charters tracked, so
+   *   a stream of one-off delegation ids cannot grow the ledger without limit.
+   */
+  constructor(opts = {}) {
     /** @type {Map<string, { spent: Map<string, number>, calls: number, daily: Map<string, number> }>} */
     this.entries = new Map();
+    this.maxEntries = opts.maxEntries ?? 10000;
   }
 
   #entry(delegationId) {
     if (!this.entries.has(delegationId)) {
+      // Bound the ledger. Insertion order is the eviction order, so the
+      // oldest tracked charter is dropped first.
+      if (this.entries.size >= this.maxEntries) {
+        const oldest = this.entries.keys().next();
+        if (!oldest.done) this.entries.delete(oldest.value);
+      }
       this.entries.set(delegationId, { spent: new Map(), calls: 0, daily: new Map() });
     }
     return this.entries.get(delegationId);
@@ -56,9 +68,13 @@ export class BudgetLedger {
   record(delegationId, { amount = 0, currency = null, day = null } = {}) {
     const e = this.#entry(delegationId);
     e.calls += 1;
-    if (amount && currency) {
-      e.spent.set(currency, (e.spent.get(currency) ?? 0) + amount);
-      if (day) e.daily.set(`${currency}:${day}`, (e.daily.get(`${currency}:${day}`) ?? 0) + amount);
+    // Only a finite, non-negative NUMBER may enter the ledger. A string
+    // amount would concatenate into the running total ("0" + 100) and make
+    // every later comparison a comparison against a string.
+    const numeric = typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : 0;
+    if (numeric > 0 && currency) {
+      e.spent.set(currency, (e.spent.get(currency) ?? 0) + numeric);
+      if (day) e.daily.set(`${currency}:${day}`, (e.daily.get(`${currency}:${day}`) ?? 0) + numeric);
     }
     return { spent: Object.fromEntries(e.spent), calls: e.calls };
   }
@@ -68,6 +84,64 @@ export class BudgetLedger {
     const e = this.#entry(delegationId);
     return { spent: Object.fromEntries(e.spent), calls: e.calls, daily: Object.fromEntries(e.daily) };
   }
+}
+
+/**
+ * The process-wide ledger.
+ *
+ * A charter's cumulative spend only means anything if the ledger SURVIVES
+ * between calls, so the default cannot be a fresh ledger per call. The
+ * ledger is keyed by delegation id, so one shared instance is the correct
+ * semantics rather than a leak - and it makes the cumulative caps hold for
+ * a caller that does not know to pass one in.
+ */
+const DEFAULT_LEDGER = new BudgetLedger();
+
+/**
+ * Resolve `.` and `..` in a URL path.
+ *
+ * The scope check compares the request path against the charter's pattern.
+ * A path carrying `..` is matched literally, so a request for
+ * `mail/../payments/transfer` matches a pattern that authorises the mail
+ * subtree - while the router, which resolves `..`, actually serves the
+ * payments endpoint.
+ *
+ * Normalising to the resolved path is the safe direction under both
+ * readings: if the router resolves it, the guard now agrees with the
+ * router; if the router does not, the guard is stricter than reality.
+ *
+ * @param {string} p
+ * @returns {string}
+ */
+export function normalisePath(p) {
+  const raw = String(p ?? '');
+  const leading = raw.startsWith('/');
+  const trailing = raw.length > 1 && raw.endsWith('/');
+  const out = [];
+  for (const seg of raw.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      // Popping past the root would escape the resource entirely.
+      out.pop();
+      continue;
+    }
+    out.push(seg);
+  }
+  return (leading ? '/' : '') + out.join('/') + (trailing && out.length > 0 ? '/' : '');
+}
+
+/**
+ * Normalise the path portion of a resource URI, leaving scheme and
+ * authority untouched.
+ *
+ * @param {string} uri
+ * @returns {string}
+ */
+export function normaliseResourceUri(uri) {
+  const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/]*)(\/.*)?$/i.exec(String(uri ?? ''));
+  if (!m) return uri;
+  const [, scheme, authority, path = ''] = m;
+  return `${scheme}${authority}${normalisePath(path)}`;
 }
 
 /**
@@ -102,7 +176,7 @@ export function enforceCharter(ctx) {
     resourceUri,
     cost = null,
     costCurrency = null,
-    ledger = new BudgetLedger(),
+    ledger = DEFAULT_LEDGER,
     revoked = null,
     resolveParent = null,
     now = Math.floor(Date.now() / 1000),
@@ -125,8 +199,17 @@ export function enforceCharter(ctx) {
   const verified = verifyCharter(charter, { now, revoked, resolveParent });
 
   // 5: scope and method.
+  //
+  // The scope check runs against the RESOLVED path. A request path carrying
+  // `..` is matched literally by the pattern engine, so an authorisation
+  // for `/aim/*/mail/**` would otherwise admit `/aim/0/mail/../payments/
+  // transfer` - which the router serves as `/aim/0/payments/transfer`.
+  //
+  // The holder attestation still covers the RAW path, because that is what
+  // the caller actually asked for. Authority to call and permission to
+  // perform are different questions.
   const scopeResult = checkScope({ claims: verified.claims }, {
-    resourceUri,
+    resourceUri: normaliseResourceUri(resourceUri),
     method,
     cost: null,
   });
@@ -134,6 +217,37 @@ export function enforceCharter(ctx) {
   // 6: the cost of THIS call must fit the boundary (checked separately from
   // cumulative spend, which is checked below against the ledger).
   const boundaries = verified.claims.boundaries ?? {};
+
+  // A cost that is not a finite number must never reach a comparison.
+  // `"abc" > 100` is false, so a string cost would slip past the per-call
+  // check entirely, and it would poison the ledger's running total.
+  if (cost !== null && cost !== undefined) {
+    if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) {
+      throw new CharterError('invalid_cost', 'the call cost must be a finite, non-negative number', {
+        cost: typeof cost === 'number' ? cost : String(cost),
+      });
+    }
+  }
+
+  // The currency of the spend must be the currency of the cap. A cap of
+  // "100 USDC" that can be spent as 100 EUR is not a cap.
+  if (costCurrency && boundaries.maxSpend && boundaries.maxSpend.currency) {
+    if (costCurrency !== boundaries.maxSpend.currency) {
+      throw new CharterError('currency_mismatch', 'the call currency does not match the charter spend currency', {
+        callCurrency: costCurrency,
+        charterCurrency: boundaries.maxSpend.currency,
+      });
+    }
+  }
+  if (costCurrency && boundaries.dailySpend && boundaries.dailySpend.currency) {
+    if (costCurrency !== boundaries.dailySpend.currency) {
+      throw new CharterError('currency_mismatch', 'the call currency does not match the charter daily spend currency', {
+        callCurrency: costCurrency,
+        charterCurrency: boundaries.dailySpend.currency,
+      });
+    }
+  }
+
   if (cost !== null && cost !== undefined && boundaries.maxSpend) {
     if (cost > boundaries.maxSpend.amount) {
       throw new CharterError('budget_violation', 'the call cost exceeds the charter maxSpend', {
@@ -223,7 +337,7 @@ export function createCharterGuard(opts = {}) {
   const {
     authority,
     priceOf = () => null,
-    ledger = new BudgetLedger(),
+    ledger = DEFAULT_LEDGER,
     revoked = null,
     resolveParent = null,
     requireHolderAttestation = true,

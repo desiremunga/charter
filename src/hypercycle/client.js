@@ -98,7 +98,14 @@ export class CharterClient {
     for (let attempt = 0; attempt < 2; attempt++) {
       const nonce = await this.getNonce();
       const bodyString = JSON.stringify(payload);
-      const hashedBody = hashBody(bodyString);
+      // Hash the body that is ACTUALLY SENT.
+      //
+      // A GET or DELETE carries no body, so the node hashes the empty body
+      // it received. Hashing `bodyString` for those methods commits the
+      // signature to a hash the node will never reproduce, and every
+      // charter call on a bodiless method fails to verify.
+      const sendsBody = method === 'POST' || method === 'PUT';
+      const hashedBody = hashBody(sendsBody ? bodyString : '');
 
       const headers = {
         'tx-sender': this.sender,
@@ -135,7 +142,7 @@ export class CharterClient {
       const res = await this.#fetch(url, {
         method,
         headers,
-        body: method === 'POST' || method === 'PUT' ? bodyString : undefined,
+        body: sendsBody ? bodyString : undefined,
       });
 
       const text = await res.text();

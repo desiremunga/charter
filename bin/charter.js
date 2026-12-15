@@ -28,8 +28,9 @@ import {
   issueCharter,
   revokeCharter,
   verifyCharter,
+  verifySignature,
 } from '../src/charter.js';
-import { generateKeyPair } from '../src/keys.js';
+import { didFromPrivateKey, generateKeyPair } from '../src/keys.js';
 
 function parseArgs(argv) {
   const args = { scope: [], _: [] };
@@ -58,9 +59,35 @@ function parseArgs(argv) {
 function loadKey(args) {
   const raw = args.issuerKey ?? process.env.CHARTER_ISSUER_KEY;
   if (!raw) return null;
-  const seed = Buffer.from(raw, 'base64url');
+  const trimmed = String(raw).trim();
+  // base64url decoding in Node is lenient: it skips characters it does not
+  // recognise, so a mangled key can still decode to 32 bytes and be used.
+  // Reject anything that is not strict base64url before decoding.
+  if (!/^[A-Za-z0-9_-]+$/.test(trimmed)) {
+    throw new Error('issuer key must be base64url encoded (A-Z a-z 0-9 - _)');
+  }
+  const seed = Buffer.from(trimmed, 'base64url');
   if (seed.length !== 32) throw new Error('issuer key must be a 32-byte Ed25519 seed, base64url encoded');
   return seed;
+}
+
+/**
+ * Build a revocation SET from a revocation file.
+ *
+ * The file may hold one revocation, or a list of them, in the
+ * `{record, signature}` shape that applyRevocation consumes.
+ */
+function buildRevocationSet(path, charter) {
+  const raw = readJson(path);
+  const entries = Array.isArray(raw) ? raw : [raw];
+  const set = new Map();
+  for (const entry of entries) {
+    // A bare record with no signature cannot be verified, so it is not a
+    // revocation - it is ignored rather than silently treated as one.
+    if (!entry?.record || !entry?.signature) continue;
+    applyRevocation(entry, set, charter);
+  }
+  return set;
 }
 
 function readJson(path) {
@@ -118,9 +145,16 @@ async function main() {
         generated = generateKeyPair();
         issuerPrivateKey = generated.privateKey;
         issuerDid = generated.did;
+      } else {
+        // A supplied seed still has an identity. Derive it, so --issuer-key
+        // is usable: without this the issuer DID was left null and the
+        // documented flag could never issue anything.
+        issuerDid = didFromPrivateKey(issuerPrivateKey);
       }
 
+      // The issuer is the principal unless the caller names another one.
       const principalDid = args.principal ?? issuerDid ?? generated?.did;
+      if (!principalDid) fail('issue requires --principal <did>');
       const boundaries = {};
       if (args.maxSpend !== undefined) boundaries.maxSpend = { amount: args.maxSpend, currency: args.currency ?? 'USDC' };
       if (args.maxCalls !== undefined) boundaries.maxCalls = args.maxCalls;
@@ -143,7 +177,16 @@ async function main() {
         process.stdout.write(JSON.stringify(charter, null, 2) + '\n');
       }
       if (generated) {
-        process.stdout.write(`\n# generated issuer key (store it, it is not saved):\n# issuer_did: ${generated.did}\n# issuer_key: ${generated.privateKey.toString('base64url')}\n`);
+        // The key goes to STDERR, not stdout.
+        //
+        // stdout is the charter: it is redirected into files and piped into
+        // other tools, so a private key on stdout both leaks into logs and
+        // makes the output unparseable as JSON.
+        process.stderr.write(
+          `\n# generated issuer key (store it, it is not saved):\n` +
+          `# issuer_did: ${generated.did}\n` +
+          `# issuer_key: ${generated.privateKey.toString('base64url')}\n`,
+        );
       }
       break;
     }
@@ -151,11 +194,24 @@ async function main() {
     case 'verify': {
       if (!args.file) fail('verify requires --file');
       const charter = readJson(args.file);
-      const revoked = args.revoked ? readJson(args.revoked) : null;
+      // The revocation file must be turned into a revocation SET.
+      //
+      // Passing the raw JSON object straight through made verifyCharter
+      // look for a `.has` method, find none, and treat the charter as
+      // live - so a revoked charter verified as valid.
+      let revoked = null;
+      if (args.revoked) {
+        try {
+          revoked = buildRevocationSet(args.revoked, charter);
+        } catch (err) {
+          fail(`the revocation file could not be applied: ${err.message}`, err.detail ?? { code: err.code });
+        }
+      }
       try {
         const res = verifyCharter(charter, { revoked });
         process.stdout.write(JSON.stringify({
           valid: true,
+          revoked: revoked?.has?.(res.delegationId) ?? false,
           delegationId: res.delegationId,
           issuer: res.issuerDid,
           principal: res.claims.principal.did,
@@ -189,13 +245,30 @@ async function main() {
       const charter = readJson(args.file);
       const seed = loadKey(args);
       if (!seed) fail('revoke requires --issuer-key or CHARTER_ISSUER_KEY');
-      const revocation = revokeCharter(charter, seed, charter.signature.kid, args.reason ?? 'revoked');
-      const record = { ...revocation.record, signature: revocation.signature };
+
+      // The kid must come from the key that ACTUALLY signs, not from the
+      // charter. Passing the charter's kid meant a delegatee revoking with
+      // its own key produced a record whose signature.kid named the ISSUER
+      // - a signature that could not verify against the key that made it.
+      const revocation = revokeCharter(charter, seed, null, args.reason ?? 'revoked');
+
+      // The written shape is `{record, signature}`, which is exactly what
+      // applyRevocation consumes. The old flat shape merged the signature
+      // into the record, so the file could not be applied.
+      const document = { record: revocation.record, signature: revocation.signature };
+
+      // Self-check: refuse to write a revocation that does not apply.
+      try {
+        applyRevocation(document, new Map(), charter);
+      } catch (err) {
+        fail(`this key is not entitled to revoke this charter: ${err.message}`, err.detail ?? { code: err.code });
+      }
+
       if (args.out) {
-        writeJson(args.out, record);
+        writeJson(args.out, document);
         process.stdout.write(`wrote ${args.out}\n`);
       } else {
-        process.stdout.write(JSON.stringify(record, null, 2) + '\n');
+        process.stdout.write(JSON.stringify(document, null, 2) + '\n');
       }
       break;
     }
