@@ -65,7 +65,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Independent exploit proofs | a proof script run against an isolated service instance (its own port, its own data directory), outside the repository | **22/22 pass** — every finding of the second independent audit re-proven closed |
 | Watchdog kill decision | `node scripts/watchdog-policy.test.mjs` | **19/19 pass** — the one component that can end a process (D43) |
 | Publication | `.github/workflows/publish.yml` — publish to GitHub Packages, then read it back | **Pass** — `@desiremunga/charter@0.1.0` published, public, linked to the repo, and **installed back from the registry** and used |
-| CI | GitHub Actions: Node 20 + 22 on Ubuntu and Windows, plus a live-service/MCP job and a packaging job; a separate workflow for macOS | **Pass** — on commit `042dcff`: `49658574400` (the release gate, **6/6 jobs green**) and `49658574411` (macOS, **2/2 jobs green**, both Node versions, both actually ran). Sixty-three of the seventy-nine runs on this repository are green; the sixteen that are not are itemised, with reasons, under §Continuous integration. Earlier green runs: `49488912945`, `49488030797` (D41–D43), `49481980558` (D40), `49460796335`, `49450476018`, `49449613619`, `49446944515`, `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`, `49442135332`, `49442598663`. Runs that show a *cancelled* job with **no steps at all** are runner contention, not test failures — see §Continuous integration |
+| CI | GitHub Actions: Node 20 + 22 on Ubuntu and Windows, plus a live-service/MCP job and a packaging job; a separate workflow for macOS | **Pass** — on commit `05e4db0`: `49661068622` (the release gate, **6/6 jobs green**) and `49661068473` (macOS, **2/2 jobs green**, both Node versions, both actually ran). Sixty-five of the eighty-one runs on this repository are green; the sixteen that are not are itemised, with reasons, under §Continuous integration. Earlier green runs: `49488912945`, `49488030797` (D41–D43), `49481980558` (D40), `49460796335`, `49450476018`, `49449613619`, `49446944515`, `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`, `49442135332`, `49442598663`. Runs that show a *cancelled* job with **no steps at all** are runner contention, not test failures — see §Continuous integration |
 
 **Defects found and fixed: 43.** All are listed in §5 with root cause and regression coverage.
 
@@ -1261,14 +1261,16 @@ never executed.
 
 ### The run history, run by run
 
-Sixty-three of the seventy-nine workflow runs on this repository are green. The
+Sixty-five of the eighty-one workflow runs on this repository are green. The
 sixteen that are not are listed here with the reason for each, because a red
 run that has not been explained is a defect in the reporting.
 
 | Run | Commit | Outcome | What it actually was |
 | --- | --- | --- | --- |
-| `49658574411` | `042dcff` | **green** | The macOS workflow on the current HEAD: Node 20 and Node 22, both of which got a runner and ran the full suite. |
-| `49658574400` | `042dcff` | **green** | The release gate on the current HEAD: **6/6 jobs green**. |
+| `49661068473` | `05e4db0` | **green** | The macOS workflow on the head this report names: Node 20 and Node 22, both of which got a runner and ran the full suite. |
+| `49661068622` | `05e4db0` | **green** | The release gate on the same head: **6/6 jobs green**. |
+| `49658574411` | `042dcff` | **green** | The macOS workflow on the commit before it, also 2/2. |
+| `49658574400` | `042dcff` | **green** | The release gate on that commit, also 6/6. |
 | `49653185253` | `0758f97` | cancelled | Cancelled by me to release the runner queue for the next run. |
 | `49652845166` | `b0114ae` | cancelled | Cancelled by me: a duplicate dispatch that would only have competed for the same runner. |
 | `49644314386` | `b0114ae` | failure | One macOS job green, the other **evicted after 15m03s with zero steps and no runner name**. A capacity event. |
