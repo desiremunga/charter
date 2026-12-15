@@ -2,6 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CharterError, applyRevocation, checkScope, issueCharter, revokeCharter, verifyCharter, verifySignature } from '../src/charter.js';
 import { generateKeyPair } from '../src/keys.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 function setup(overrides = {}) {
   const principal = generateKeyPair();
@@ -123,13 +128,51 @@ test('a revocation targeting a different charter is rejected', () => {
 
 test('scope admits a matching call', () => {
   const { charter } = setup();
-  // The charter carries a spend limit, so the call must state its cost.
+  // The charter carries a spend limit, so the call must state its cost AND
+  // the currency of that cost. A cap of "5000 USDC" that can be spent as
+  // 5000 EUR is not a cap.
   const res = checkScope(charter, {
     resourceUri: 'hypercycle://node-eu-1/aim/0/mail/envelope',
     method: 'POST',
     cost: 10,
+    costCurrency: 'USDC',
   });
   assert.equal(res.allowed, true);
+});
+
+test('D40: a capped call that states a cost with no currency is refused', () => {
+  const { charter } = setup();
+  assert.throws(
+    () => checkScope(charter, { resourceUri: 'hypercycle://node-eu-1/aim/0/mail/envelope', method: 'POST', cost: 10 }),
+    (e) => e.code === 'currency_unknown',
+  );
+});
+
+test('D40: a cost in a different currency is refused', () => {
+  const { charter } = setup();
+  assert.throws(
+    () => checkScope(charter, {
+      resourceUri: 'hypercycle://node-eu-1/aim/0/mail/envelope',
+      method: 'POST',
+      cost: 10,
+      costCurrency: 'EUR',
+    }),
+    (e) => e.code === 'currency_mismatch',
+  );
+});
+
+test('D40: the currency rule is the same rule in all three places', () => {
+  // One implementation, in the core library. The guard and the service
+  // both call it, so they cannot drift apart from the published checker.
+  const src = fs.readFileSync(path.join(here, '..', 'src', 'charter.js'), 'utf8');
+  assert.match(src, /export function assertCostCurrency\s*\(/, 'the core has no shared currency rule');
+  const guard = fs.readFileSync(path.join(here, '..', 'src', 'hypercycle', 'guard.js'), 'utf8');
+  assert.match(guard, /assertCostCurrency\(/, 'the guard does not use the shared rule');
+  const engine = fs.readFileSync(path.join(here, '..', 'service', 'lib', 'engine.js'), 'utf8');
+  assert.match(engine, /assertCostCurrency\(/, 'the service does not use the shared rule');
+  // ...and neither keeps a second copy of the rule.
+  assert.equal(/currency_mismatch['"]\s*,/.test(guard), false, 'the guard still has its own copy');
+  assert.equal(/currency_mismatch['"]\s*,/.test(engine), false, 'the service still has its own copy');
 });
 
 test('a spend-capped charter refuses a call that states no cost', () => {

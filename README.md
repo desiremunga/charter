@@ -282,7 +282,7 @@ mcp://tool/*#POST                any tool, POST only
 
 ## Security properties
 
-Verified by the test suite (**97 tests across 8 files, all passing** — 60 original, 20 security regressions from the first independent audit, 9 CLI regressions, 8 renderer regressions):
+Verified by the test suite (**100 tests across 8 files, all passing** — 60 original, 20 security regressions from the first independent audit, 9 CLI regressions, 8 renderer regressions, 3 currency-rule regressions):
 
 | Property | Enforced by |
 |---|---|
@@ -360,6 +360,23 @@ found the same class of defect in a different layer: the service had its own
 copy of rules the library already enforced. The fix was to give the product
 **one trust anchor, one resolver and one policy engine**, so that "the issuer
 is bound to the key that signed" means the same thing in every place.
+
+### The clean-install check
+
+The package is also installed into a **fresh directory** and used the way a
+consumer would use it: issue a Charter, verify it, revoke it, check a call
+against it. That check earned its place — it is where **D40** was found.
+
+A charter may carry a spend cap: *"you may spend at most 5000 USDC"*. The
+cap has two halves, and the **published library enforced only the amount**.
+The HyperCycle guard and the local service both refused a cost in the wrong
+currency, but `checkScope()` — the function a consumer of `@mosaic/charter`
+calls — compared the number and stopped. So 4000 EUR against a 5000 USDC
+cap was admitted by the library and refused by the service.
+
+The rule now lives in the core library as one function that all three
+enforcement points call, and a regression asserts that none of them keeps a
+second copy. The duplication, not the missing check, is what let it drift.
 
 ### The live UI pass
 

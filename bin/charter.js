@@ -9,7 +9,7 @@
  *
  *   charter verify  --file charter.json [--revoked revoked.json]
  *
- *   charter scope   --file charter.json --resource <uri> [--method POST] [--cost 10] [--cost 10]
+ *   charter scope   --file charter.json --resource <uri> [--method POST] [--cost 10] [--currency USDC] [--cost 10]
  *
  *   charter revoke  --file charter.json --out revoked.json [--reason "..."]
  *
@@ -239,12 +239,25 @@ async function main() {
       try {
         // A charter with a spend limit cannot be evaluated without the
         // cost of the call, so --cost states it.
+        //
+        // The currency of that cost matters too: a cap of "100 USDC" that
+        // can be spent as 100 EUR is not a cap. --currency states it. If
+        // the operator does not say, the CLI falls back to the currency of
+        // the charter's OWN cap - there is no other cap being checked - and
+        // SAYS SO in the output, so the assumption is never silent.
+        const boundaries = charter?.claims?.boundaries ?? {};
+        const cap = boundaries.maxSpend ?? boundaries.dailySpend ?? null;
+        const assumed = !args.currency && cap?.currency ? cap.currency : null;
+        const costCurrency = args.currency ?? assumed;
         const res = checkScope(charter, {
           resourceUri: args.resource,
           method: args.method ?? null,
           cost: Number.isFinite(args.cost) ? args.cost : null,
+          costCurrency,
         });
-        process.stdout.write(JSON.stringify({ allowed: true, matchedScope: res.matchedScope }, null, 2) + '\n');
+        const out = { allowed: true, matchedScope: res.matchedScope };
+        if (assumed) out.costCurrencyAssumed = assumed;
+        process.stdout.write(JSON.stringify(out, null, 2) + '\n');
       } catch (err) {
         fail(`call is not authorised: ${err.message}`, err.detail ?? null, err.code);
       }

@@ -548,11 +548,53 @@ export function assertCostKnown(charter, cost, costCurrency = null) {
   }
 }
 
+/**
+ * The currency of a cost must be the currency of the cap. A cap of
+ * "100 USDC" that can be spent as 100 EUR is not a cap.
+ *
+ * ONE implementation, shared by the scope checker, the HyperCycle guard and
+ * the local service, so all three fail in the same way. This rule used to
+ * exist only in the guard and in the service, which left the PUBLISHED
+ * `checkScope` accepting a cost in any currency - so a consumer using the
+ * npm package directly got weaker enforcement than the service gave.
+ *
+ * The cost itself is `assertCostKnown`'s business: a call that states no
+ * cost at all is refused there, and this rule stays silent about it.
+ *
+ * @param {object} charter         the charter (or its claims)
+ * @param {number|null} cost       the stated cost of the call
+ * @param {string|null} costCurrency the currency of that cost
+ */
+export function assertCostCurrency(charter, cost, costCurrency = null) {
+  const claims = charter?.claims ?? charter ?? {};
+  const boundaries = claims.boundaries ?? {};
+  const caps = [boundaries.maxSpend, boundaries.dailySpend].filter((c) => c && c.currency);
+  if (!caps.length) return;
+  if (cost === null || cost === undefined) return;
+
+  if (!costCurrency) {
+    throw new CharterError(
+      'currency_unknown',
+      'the charter carries a spend limit, so the call must state the currency of its cost',
+      { spendLimit: caps[0] },
+    );
+  }
+  for (const cap of caps) {
+    if (costCurrency !== cap.currency) {
+      throw new CharterError('currency_mismatch', 'the call currency does not match the charter spend currency', {
+        callCurrency: costCurrency,
+        charterCurrency: cap.currency,
+      });
+    }
+  }
+}
+
 export function checkScope(charter, call) {
   const {
     resourceUri,
     method = null,
     cost = null,
+    costCurrency = null,
     requireCostWhenCapped = true,
   } = call ?? {};
   if (!resourceUri) throw new CharterError('invalid_call', 'resourceUri is required');
@@ -625,6 +667,16 @@ export function checkScope(charter, call) {
       });
     }
   }
+
+  // The currency of the cost has to be the currency of the cap. Without
+  // this, checkScope accepted a cost in any currency, which is weaker than
+  // the service and the guard.
+  //
+  // It runs AFTER the amount checks on purpose. A cost that is not a
+  // number is an invalid cost, and a cost over the cap is a budget
+  // violation, whatever currency it claims; the currency is only the next
+  // question once the amount is known to be acceptable.
+  assertCostCurrency(claims, cost, costCurrency);
 
   return { allowed: true, matchedScope: matched.pattern };
 }

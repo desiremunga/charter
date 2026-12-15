@@ -20,7 +20,7 @@
  * Phase 0 (Ed25519) charter and a Phase 1 (Midnight credential) charter.
  */
 
-import { assertCostKnown, checkScope, CharterError, verifyCharter } from '../charter.js';
+import { assertCostKnown, assertCostCurrency, checkScope, CharterError, verifyCharter } from '../charter.js';
 import { bodyHash, decodeCharterHeader, verifyHolderAttestation } from './transport.js';
 
 /**
@@ -237,25 +237,6 @@ export function enforceCharter(ctx) {
     }
   }
 
-  // The currency of the spend must be the currency of the cap. A cap of
-  // "100 USDC" that can be spent as 100 EUR is not a cap.
-  if (costCurrency && boundaries.maxSpend && boundaries.maxSpend.currency) {
-    if (costCurrency !== boundaries.maxSpend.currency) {
-      throw new CharterError('currency_mismatch', 'the call currency does not match the charter spend currency', {
-        callCurrency: costCurrency,
-        charterCurrency: boundaries.maxSpend.currency,
-      });
-    }
-  }
-  if (costCurrency && boundaries.dailySpend && boundaries.dailySpend.currency) {
-    if (costCurrency !== boundaries.dailySpend.currency) {
-      throw new CharterError('currency_mismatch', 'the call currency does not match the charter daily spend currency', {
-        callCurrency: costCurrency,
-        charterCurrency: boundaries.dailySpend.currency,
-      });
-    }
-  }
-
   if (cost !== null && cost !== undefined && boundaries.maxSpend) {
     if (cost > boundaries.maxSpend.amount) {
       throw new CharterError('budget_violation', 'the call cost exceeds the charter maxSpend', {
@@ -264,6 +245,19 @@ export function enforceCharter(ctx) {
       });
     }
   }
+
+  // The currency of the spend must be the currency of the cap. A cap of
+  // "100 USDC" that can be spent as 100 EUR is not a cap.
+  //
+  // The rule lives in the core library so the scope checker, this guard and
+  // the local service all enforce it identically. It used to exist in two
+  // places - here and in the service - which meant the published
+  // checkScope() had no currency rule at all.
+  //
+  // It runs after the amount checks: a cost that is not a number is an
+  // invalid cost and a cost over the cap is a budget violation, whatever
+  // currency it claims.
+  assertCostCurrency(verified.claims, cost, costCurrency);
 
   // 7: the caller must hold the delegatee key.
   if (requireHolderAttestation) {

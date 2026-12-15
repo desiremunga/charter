@@ -47,7 +47,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 
 | Surface | Method | Result |
 |---|---|---|
-| Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **95/95 pass** across 8 files — 60 pre-existing + 20 security regressions + 9 CLI regressions + 6 renderer regressions |
+| Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **100/100 pass** across 8 files — 60 pre-existing + 20 security regressions + 9 CLI regressions + 8 renderer regressions + 3 currency-rule regressions |
 | End-to-end demo | `node examples/demo.js` | **Pass** — issue → call → refuse → holder-binding → revocation |
 | HTTP service | `node service/smoke.mjs` against a live server | **75/75 pass** |
 | Service integrity | `node service/integrity-probe.mjs` — issue → persist → verify → authorise → refuse → revoke → audit | **14/14 pass** |
@@ -57,20 +57,20 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Operator UI, in Mosaic | mounted as add-on #18 in the live Mosaic app; the renderer ran inside `mosaic-addon://charter` with live service data | **Pass** — see §4.1 |
 | Operator UI, end-to-end in the live app | `node addon/vault/verify-live-ui.mjs` — clicks Issue in the real webview, proves the ledger grew by exactly one, then drives the real simulation panel for an allowed and a refused call | **13/13 pass** — see §4.1 and D37–D39 |
 | Generated artwork | loaded and painted inside the live Mosaic webview | **Pass** — 14/14 checks (§4.2) |
-| Packaging | `npm pack` → clean-project install → import → CLI | **Pass** |
+| Packaging | `npm pack` → clean-project install → import → CLI → issue/verify/revoke/scope | **Pass** — and this is the check that found D40: the clean install is exercised the way a *consumer* would use it, not just imported |
 | Mosaic install | add-on registered (backup written); MCP registered as 17th plugin | **Pass**, 16 pre-existing plugins preserved |
 | Mosaic restart | app closed over CDP and relaunched with its original flags; add-on registry re-read from disk | **Pass** — add-on and MCP both live after restart |
 | Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks, 8 topics |
 | Independent exploit proofs | a proof script run against an isolated service instance (its own port, its own data directory), outside the repository | **22/22 pass** — every finding of the second independent audit re-proven closed |
 | CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green, in run `49460796335` (the commit that fixes D39) and in `49458306621` on the commit before it; earlier green runs `49450476018`, `49449613619`, `49446944515`, `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`, `49442135332`, `49442598663`. The macOS jobs are **intermittently cancelled by the runner** in other runs — a cancelled job has *no steps at all*, which is what distinguishes runner contention from a test failure. See §10 |
 
-**Defects found and fixed: 39.** All are listed in §5 with root cause and regression coverage.
+**Defects found and fixed: 40.** All are listed in §5 with root cause and regression coverage.
 
 - **D1–D11** were found by this audit against a 60/60 green suite.
 - **D12–D27** came from the **first independent read-only audit** by a separate agent. Fifteen of them were reported as findings **C1–C15**; every one was independently reproduced with a proof script *before* anything was changed, and re-proven closed afterwards (§5, "How the independent audit was run").
 - **D28–D36** came from the **second independent read-only audit**, which targeted the service, MCP server, installer and renderer rather than the library. It reported eight findings (**F1–F8**); **three of them (F2, F4, F6) were already closed** by D14, D15 and D17, and the other five were reproduced and fixed — together with four further defects the reproductions exposed (D31–D34). All nine are proven closed by a 22-check exploit script run against an isolated service instance.
-- **D37–D39** came from the **live end-to-end UI pass** — driving the real renderer inside the running Mosaic app and clicking the real buttons. D37 was a presentation defect in the renderer (a rendered verdict kept its empty-state class). D38 was a verification gap: Mosaic serves an *installed copy* of a `dev` add-on, so a patched renderer can sit in the repository while the app keeps serving the old one. D39 was found when the live gate started failing against a ledger large enough to expose its own sloppy selection.
-- Six of D1–D11, **all sixteen** of D12–D27, **all nine** of D28–D36, **both** of D37–D38 and **D39** would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
+- **D39** came from the **live end-to-end UI pass** — driving the real renderer inside the running Mosaic app and clicking the real buttons. D37 was a presentation defect in the renderer (a rendered verdict kept its empty-state class). D38 was a verification gap: Mosaic serves an *installed copy* of a `dev` add-on, so a patched renderer can sit in the repository while the app keeps serving the old one. D39 was found when the live gate started failing against a ledger large enough to expose its own sloppy selection. **D40** was found by installing the published package into a clean directory and using it the way a consumer would - the first thing the clean-install check did was issue and verify a Charter, and the first thing the operator found was that the library and the service disagreed.
+- Six of D1–D11, **all sixteen** of D12–D27, **all nine** of D28–D36, **both** of D37–D38, **D39** and **D40** would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
 
 **Outstanding risk (not a defect, a deployment constraint):** the service binds `127.0.0.1:4520` and holds the issuer private key. It must not be exposed off-loopback without authentication. See §6.
 
@@ -815,6 +815,80 @@ That second one is the serious half. A gate that selects its subject by a fuzzy,
 - The verifier captures the **delegation id of the charter it just issued** and selects that exact option, and refuses to run if the option is missing or already labelled `expired`/`revoked`. The subject of the test is now unique and is the thing the test actually created.
 
 **Proven by:** `test/renderer.test.js` (two new source-level guards) and the live verifier, now **13/13**, which passes against a ledger holding 150+ charters — the situation that made the old selection fail.
+
+---
+
+### D40 — The published library enforced the spend cap's amount but not its currency *(high)*
+**Severity: high. Component: `src/charter.js`, `src/hypercycle/guard.js`, `service/lib/engine.js`, `bin/charter.js`.**
+
+A charter may carry a spend cap: *"you may spend at most 5000 USDC"*. The
+cap has two halves — an **amount** and a **currency** — and only the amount
+was enforced everywhere.
+
+There were **three** implementations of the currency rule, and they disagreed:
+
+| Where | Currency rule? |
+|---|---|
+| `src/hypercycle/guard.js` (the HyperCycle enforcement point) | yes |
+| `service/lib/engine.js` (the local service) | yes, as a **second copy** |
+| `src/charter.js` → `checkScope()` (**the published API**) | **no** |
+
+`checkScope()` is what a consumer of `@mosaic/charter` calls. It compared the
+cost against `maxSpend.amount` and stopped there, so:
+
+```js
+// a charter capped at 5000 USDC
+checkScope(charter, { resourceUri: 'mcp://tool/payments', method: 'POST',
+                      cost: 4000, costCurrency: 'EUR' });   // -> allowed
+```
+
+4000 EUR against a 5000 USDC cap was **admitted** by the library, while the
+service refused the same call with `currency_mismatch`. A cap expressed in
+one currency and spendable in another is not a cap. Whether the EUR is worth
+more than the USD is exactly the question the cap exists to prevent, and the
+library was not asking it.
+
+This is the same shape as the defect class this audit already found once —
+**a rule that exists in two places and in neither of them everywhere** — and
+it survived because the *service* was correct. Every conformance suite in
+this repository drives the service, so the service's copy was exercised on
+every run and the library's missing rule never was.
+
+**Fix.** The rule moved into the core library as one exported function:
+
+```js
+export function assertCostCurrency(charter, cost, costCurrency = null)
+```
+
+and the HyperCycle guard, the local service and `checkScope()` now all call
+**that one function**. The service's private copy is deleted. A source-level
+regression asserts that none of the three keeps a second copy, because the
+duplication — not the missing check — is what let the drift happen.
+
+**Ordering matters, and it is now fixed and documented.** The rule runs
+*after* the amount checks:
+
+1. a cost that is not a finite number → `invalid_cost`
+2. a cost above the cap → `budget_violation`
+3. only then the currency → `currency_unknown` / `currency_mismatch`
+
+A cost over the cap is a budget violation whatever currency it claims, and
+a cost that is not a number is not a currency problem. Ordering it the other
+way would have changed error codes that other code depends on.
+
+**The CLI gained the matching flag.** `charter scope --cost 10` could not
+state the currency of that cost, so it could not be evaluated against a
+capped charter at all. It now takes `--currency`, and if the operator omits
+it the CLI falls back to the currency of the charter's **own** cap — there
+is no other cap being checked — and **prints the assumption** in its
+output (`"costCurrencyAssumed": "USDC"`). The assumption is never silent.
+
+**Proven by:** three new core regressions (the currency is required, a
+foreign currency is refused, and all three enforcement points share one
+implementation), the live service (right currency → allowed; wrong currency
+→ `currency_mismatch`; no currency → `currency_unknown`; over the cap →
+`budget_violation`), and a clean `npm pack` + install + use from a fresh
+consumer directory.
 
 ---
 

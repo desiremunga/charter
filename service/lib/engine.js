@@ -16,6 +16,7 @@ import {
   verifyCharter,
   verifySignature,
   checkScope,
+  assertCostCurrency,
   revokeCharter,
   applyRevocation,
   CharterError,
@@ -481,25 +482,14 @@ export function check(args = {}) {
     // The currency of a cost has to be the currency of the cap. A cap of
     // "100 USDC" that can be spent as 100 EUR is not a cap, and a cost
     // with no currency at all cannot be compared to either.
+    //
+    // The rule lives in the core library, so the scope checker, the
+    // HyperCycle guard and this service all enforce it identically. It used
+    // to exist here as a second copy, which is how the published
+    // checkScope() ended up with no currency rule at all.
     const boundaries = charter.claims.boundaries ?? {};
     const cap = boundaries.maxSpend ?? boundaries.dailySpend ?? null;
     if (cap && cost !== null && cost !== undefined) {
-      if (!costCurrency) {
-        return {
-          ok: false,
-          error: 'currency_unknown',
-          message: 'the charter carries a spend limit, so the call must state the currency of its cost',
-          detail: { spendLimit: cap },
-        };
-      }
-      if (cap.currency && costCurrency !== cap.currency) {
-        return {
-          ok: false,
-          error: 'currency_mismatch',
-          message: 'the call currency does not match the charter spend currency',
-          detail: { callCurrency: costCurrency, charterCurrency: cap.currency },
-        };
-      }
       if (boundaries.dailySpend && cost > boundaries.dailySpend.amount) {
         return {
           ok: false,
@@ -510,7 +500,13 @@ export function check(args = {}) {
       }
     }
 
-    const scope = checkScope(charter, { resourceUri, method, cost });
+    // The currency rule, in the core library so the scope checker, the
+    // HyperCycle guard and this service all enforce it identically. It used
+    // to exist here as a second copy, which is how the published
+    // checkScope() ended up with no currency rule at all.
+    assertCostCurrency(charter, cost, costCurrency);
+
+    const scope = checkScope(charter, { resourceUri, method, cost, costCurrency });
     audit({
       event: 'charter.scope_check',
       delegationId: charter.claims.delegationId,
