@@ -1,0 +1,30 @@
+name: macOS probe
+
+# TEMPORARY. Probes which macOS runner images this account can actually be
+# given, so the real macOS workflow can be pointed at one that serves.
+# Deleted once the answer is known.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Report the image and architecture
+        run: |
+          echo "uname: $(uname -a)"
+          echo "node: $(node --version)"
+          echo "arch: $(node -p process.arch)"
+      - name: Run the test suite
+        run: npm test
