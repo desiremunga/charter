@@ -17,6 +17,13 @@ name: macOS
 # with its real conclusion. When the job was evicted the run says
 # "cancelled" and executes nothing; when a runner was available the suite
 # runs in full.
+#
+# Two settings keep the suite honest AND runnable on a thin runner pool:
+#   timeout-minutes: 45  a queued job spends this budget before it runs a
+#     single step, so a short timeout cancels it at exactly that mark and
+#     it looks identical to an eviction;
+#   max-parallel: 1     the two Node versions take turns, so they do not
+#     queue behind each other and lose the runner to each other.
 
 on:
   push:
@@ -31,9 +38,21 @@ jobs:
   macos:
     name: node ${{ matrix.node }} on macos-latest
     runs-on: macos-latest
-    timeout-minutes: 15
+    # The timeout must exceed the queue wait. A job that is waiting for a
+    # runner spends this budget BEFORE it executes a single step, so a
+    # 15-minute timeout cancels the job at the 15-minute mark with zero
+    # steps executed - which is indistinguishable from a capacity
+    # cancellation. Give the queue room to clear.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
+      # Run the two Node versions SEQUENTIALLY, not side by side. This
+      # account gets very few macOS runners, and two matrix jobs competing
+      # for the same pool means one of them waits behind the other until
+      # it is cancelled with nothing executed. Serialising them means the
+      # second job starts with a fresh runner and a fresh timeout budget
+      # instead of burning both while they queue.
+      max-parallel: 1
       matrix:
         node: ['20', '22']
     steps:
