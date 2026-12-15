@@ -9,7 +9,7 @@
  *
  *   charter verify  --file charter.json [--revoked revoked.json]
  *
- *   charter scope   --file charter.json --resource <uri> [--method POST]
+ *   charter scope   --file charter.json --resource <uri> [--method POST] [--cost 10] [--cost 10]
  *
  *   charter revoke  --file charter.json --out revoked.json [--reason "..."]
  *
@@ -49,6 +49,7 @@ function parseArgs(argv) {
     else if (a === '--revoked') args.revoked = argv[++i];
     else if (a === '--resource') args.resource = argv[++i];
     else if (a === '--method') args.method = argv[++i];
+    else if (a === '--cost') args.cost = Number(argv[++i]);
     else if (a === '--reason') args.reason = argv[++i];
     else if (a === '--issuer-key') args.issuerKey = argv[++i];
     else args._.push(a);
@@ -98,9 +99,13 @@ function writeJson(path, value) {
   fs.writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
 }
 
-function fail(message, detail) {
+function fail(message, detail, code = null) {
   process.stderr.write(`charter: ${message}\n`);
-  if (detail) process.stderr.write(`${JSON.stringify(detail, null, 2)}\n`);
+  // The error CODE is part of the answer: a caller scripting the CLI has
+  // to be able to tell "the call is out of scope" from "the cost is
+  // unknown" without parsing prose.
+  const body = { ...(detail && typeof detail === 'object' ? detail : {}), ...(code ? { code } : {}) };
+  if (Object.keys(body).length) process.stderr.write(`${JSON.stringify(body, null, 2)}\n`);
   process.exit(1);
 }
 
@@ -113,7 +118,7 @@ const USAGE = `charter — issue, inspect and verify delegation receipts.
 
   charter verify  --file charter.json [--revoked revoked.json]
 
-  charter scope   --file charter.json --resource <uri> [--method POST]
+  charter scope   --file charter.json --resource <uri> [--method POST] [--cost 10]
 
   charter revoke  --file charter.json --out revoked.json [--reason "..."]
 
@@ -222,7 +227,7 @@ async function main() {
           chain: res.chain,
         }, null, 2) + '\n');
       } catch (err) {
-        fail(`charter is not valid: ${err.message}`, err.detail ?? { code: err.code });
+        fail(`charter is not valid: ${err.message}`, err.detail ?? null, err.code);
       }
       break;
     }
@@ -232,10 +237,16 @@ async function main() {
       if (!args.resource) fail('scope requires --resource');
       const charter = readJson(args.file);
       try {
-        const res = checkScope(charter, { resourceUri: args.resource, method: args.method ?? null });
+        // A charter with a spend limit cannot be evaluated without the
+        // cost of the call, so --cost states it.
+        const res = checkScope(charter, {
+          resourceUri: args.resource,
+          method: args.method ?? null,
+          cost: Number.isFinite(args.cost) ? args.cost : null,
+        });
         process.stdout.write(JSON.stringify({ allowed: true, matchedScope: res.matchedScope }, null, 2) + '\n');
       } catch (err) {
-        fail(`call is not authorised: ${err.message}`, err.detail ?? { code: err.code });
+        fail(`call is not authorised: ${err.message}`, err.detail ?? null, err.code);
       }
       break;
     }

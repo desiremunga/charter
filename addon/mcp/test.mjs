@@ -187,12 +187,23 @@ try {
   const listByShort = await mcp.callTool('charter_list');
   check('charter_list shows the short id', listByShort.text.includes(shortId || 'zzz'), listByShort.text.slice(0, 200));
 
+  // The charter carries a spend limit, so the call has to state its cost
+  // and the currency of that cost.
   const allowRes = await mcp.callTool('charter_check_call', {
     delegationId,
     resourceUri: 'hypercycle://node1/aim/2/mail/list',
     method: 'GET',
+    cost: 1,
+    costCurrency: 'USDC',
   });
   check('an in-scope call is ALLOWED', /ALLOWED/.test(allowRes.text), allowRes.text.slice(0, 200));
+
+  const noCostRes = await mcp.callTool('charter_check_call', {
+    delegationId,
+    resourceUri: 'hypercycle://node1/aim/2/mail/list',
+    method: 'GET',
+  });
+  check('a capped charter refuses a call that states no cost', /cost_unknown/.test(noCostRes.text), noCostRes.text.slice(0, 200));
 
   const denyRes = await mcp.callTool('charter_check_call', {
     delegationId,

@@ -47,11 +47,11 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 
 | Surface | Method | Result |
 |---|---|---|
-| Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **86/86 pass** across 7 files — 60 pre-existing + 20 security regressions + 6 CLI regressions |
+| Core library | `npm test` (Node's own test runner, explicit-file runner for Node 20) | **89/89 pass** across 7 files — 60 pre-existing + 20 security regressions + 9 CLI regressions |
 | End-to-end demo | `node examples/demo.js` | **Pass** — issue → call → refuse → holder-binding → revocation |
-| HTTP service | `node service/smoke.mjs` against a live server | **54/54 pass** |
+| HTTP service | `node service/smoke.mjs` against a live server | **75/75 pass** |
 | Service integrity | `node service/integrity-probe.mjs` — issue → persist → verify → authorise → refuse → revoke → audit | **14/14 pass** |
-| MCP server | `node addon/mcp/test.mjs` — real stdio JSON-RPC handshake, every tool invoked | **36/36 pass** |
+| MCP server | `node addon/mcp/test.mjs` — real stdio JSON-RPC handshake, every tool invoked | **37/37 pass** |
 | Single-instance lock | `node service/lock.test.mjs` — contention, stale takeover, corrupt-lock recovery | **26/26 pass** (§4.3) |
 | Operator UI | driven in real Chromium: issued a charter, ran allowed + refused calls, verified, audited, revoked | **Pass** |
 | Operator UI, in Mosaic | mounted as add-on #18 in the live Mosaic app; the renderer ran inside `mosaic-addon://charter` with live service data | **Pass** — see §4.1 |
@@ -60,15 +60,19 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Mosaic install | add-on registered (backup written); MCP registered as 17th plugin | **Pass**, 16 pre-existing plugins preserved |
 | Mosaic restart | app closed over CDP and relaunched with its original flags; add-on registry re-read from disk | **Pass** — add-on and MCP both live after restart |
 | Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks, 8 topics |
+| Independent exploit proofs | a proof script run against an isolated service instance (its own port, its own data directory), outside the repository | **22/22 pass** — every finding of the second independent audit re-proven closed |
 | CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green, most recently in run `49442135332` (the commit that fixes D12–D27; it includes the single-instance refusal step, §4.3); earlier green runs `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`. The macOS jobs are **intermittently cancelled by the runner** in other runs — a cancelled job has *no steps at all*, which is what distinguishes runner contention from a test failure. See §10 |
 
-**Defects found and fixed: 27.** All are listed in §5 with root cause and regression coverage.
+**Defects found and fixed: 36.** All are listed in §5 with root cause and regression coverage.
 
 - **D1–D11** were found by this audit against a 60/60 green suite.
-- **D12–D27** came from an **independent read-only audit** by a separate agent. Fifteen of them were reported as findings **C1–C15**; every one was independently reproduced with a proof script *before* anything was changed, and re-proven closed afterwards (§5, "How the independent audit was run").
-- Six of D1–D11 and **all sixteen** of D12–D27 would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
+- **D12–D27** came from the **first independent read-only audit** by a separate agent. Fifteen of them were reported as findings **C1–C15**; every one was independently reproduced with a proof script *before* anything was changed, and re-proven closed afterwards (§5, "How the independent audit was run").
+- **D28–D36** came from the **second independent read-only audit**, which targeted the service, MCP server, installer and renderer rather than the library. It reported eight findings (**F1–F8**); **three of them (F2, F4, F6) were already closed** by D14, D15 and D17, and the other five were reproduced and fixed — together with four further defects the reproductions exposed (D31–D34). All nine are proven closed by a 22-check exploit script run against an isolated service instance.
+- Six of D1–D11, **all sixteen** of D12–D27 and **all nine** of D28–D36 would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
 
 **Outstanding risk (not a defect, a deployment constraint):** the service binds `127.0.0.1:4520` and holds the issuer private key. It must not be exposed off-loopback without authentication. See §6.
+
+**A note on what the second audit changed.** Its first three findings were all trust failures at the *service* boundary, and every one of them had the same shape: the service was willing to believe something the caller said. The first audit had already fixed the *library* against the same class of mistake — the issuer is bound to the key that signed, and the revocation authority comes from the signing identity — but the service was a separate implementation of the same rules, and it had drifted. Two independent audits of the same product found the same class of defect in two different layers. The lesson is recorded in §5 and in the project's skill: **one rule, one implementation, and every caller of that implementation is a caller of the rule.**
 
 ---
 
@@ -604,6 +608,109 @@ The canonicaliser recursed without limit, so a hostile claims object nested thou
 
 ---
 
+### D28 — The service verified caller-supplied envelopes with no trust anchor *(critical)*
+**Severity: critical. Component: `service/lib/engine.js`.**
+
+`resolveCharterRef()` returned a literal `charter` envelope from the request body **as the charter to verify**. A caller could therefore mint an envelope with a key they control, sign it correctly, hand it to `/api/verify` or `/api/check`, and the service would report it as a valid, authorised charter. The signature verified — against the attacker's own key — and the service had no anchor that said the issuer had to be one it recognised. A self-consistent signature is a proof of identity, not a grant of authority.
+
+**Fix.** A caller-supplied envelope is now only ever a **pointer**. The service looks the delegation id up in its own store and verifies the record *it* issued; an envelope naming a charter the service never issued is refused with `not_found`. On top of that, `assertTrustedIssuer()` refuses any stored charter whose issuer is neither the service's issuer key nor a delegatee the service has itself delegated to (`untrusted_issuer`).
+
+**Proven by:** `service/smoke.mjs` — *a forged self-signed envelope does not verify*, *a forged self-signed envelope does not authorise a call*; and by the independent proof script, 22/22 checks, which previously reproduced F1a and F1b.
+
+---
+
+### D29 — A caller-supplied envelope decided who was entitled to revoke *(critical)*
+**Severity: critical. Component: `service/lib/engine.js`.**
+
+`/api/revoke` resolved its target through the same path, so the **entitlement check** — "is this revoker the issuer, the principal or the delegatee of *this* charter?" — was run against the attacker's own forged envelope. The attacker's envelope named the attacker as delegatee, so the attacker was entitled, and the service recorded a revocation of a charter that had nothing to do with them.
+
+**Fix.** The revocation path now resolves the **stored** charter, so entitlement is read from the record the service issued. The forged envelope is reduced to a pointer, exactly as in D28, and the attacker's own claims are never consulted.
+
+**Proven by:** `service/smoke.mjs` — *a forged self-signed envelope does not authorise a call*, plus the revocation-identity block below; and by the independent proof script.
+
+---
+
+### D30 — The request body was passed straight through as verification options *(high)*
+**Severity: high. Component: `service/server.js`, `service/lib/engine.js`.**
+
+The HTTP route called `engine.verify(resolved.charter, body)`. The engine forwarded `opts.now` and `opts.clockSkewSeconds` to the library, so **the caller chose the clock**. A body containing `now: 0` or `clockSkewSeconds: 1000000000` resurrected an expired charter — the expiry check compared the caller's clock against the charter's expiry.
+
+**Fix.** The clock belongs to the server. The engine now passes `Math.floor(Date.now() / 1000)` and its own skew constant, and the route no longer forwards the request body as options. The skew was also cut from 30 s to 5 s (see D36).
+
+**Proven by:** `service/smoke.mjs` — *an expired charter does not verify*, *a caller-supplied now cannot resurrect an expired charter*, *a caller-supplied clock skew cannot resurrect an expired charter*.
+
+---
+
+### D31 — The named revoker was ignored; the service signed with whatever key it held *(high)*
+**Severity: high. Component: `service/lib/engine.js`.**
+
+`/api/revoke` accepted a `revokerDid` and **never read it**. The engine selected a key it happened to hold — the issuer key, or a minted delegatee — and signed the revocation with it. The audit trail then recorded the key that actually signed, but the caller had been told, by supplying `revokerDid`, that a *specific* identity was revoking. The declared identity and the signing identity were two different things, and only one of them was checked.
+
+**Fix.** Three rules now bind them:
+
+- a supplied `revokerDid` with no key → the service must hold a key for **that** identity, or refuse (`no_revoker_key`);
+- that identity must be entitled for **this** charter — the issuer, the principal or the delegatee — or refuse (`revoker_not_entitled`);
+- a supplied `revokerPrivateKey` that is not the named `revokerDid` → refuse (`revoker_mismatch`).
+
+**Proven by:** `service/smoke.mjs` — *a revoker the service holds no key for is refused*, *a revoker that is not entitled for the charter is refused*, *a supplied key that is not the named revoker is refused*.
+
+---
+
+### D32 — An empty method allow-list was a permit-all *(high)*
+**Severity: high. Component: `src/charter.js`.**
+
+The method check ran only when `boundaries.allowedMethods?.length` was truthy. An **empty** allow-list is an explicit statement that no method is permitted, but it skipped the check entirely, so a charter written with `allowedMethods: []` permitted every method. The guard against a missing method (fail closed) was therefore reachable only through a non-empty list.
+
+**Fix.** The check now runs whenever the field is **present** (`Array.isArray`), empty or not. An empty list permits no method, and a call with no method is still refused.
+
+**Proven by:** `service/smoke.mjs` — *an empty allowedMethods list refuses every method*; and by the independent proof script (F8).
+
+---
+
+### D33 — A spend cap was not evaluated when the call stated no cost *(high)*
+**Severity: high. Component: `src/charter.js`, `src/hypercycle/guard.js`.**
+
+The per-call cost check was guarded by `if (cost !== null && cost !== undefined)`. A charter with `maxSpend` therefore enforced **no** spend limit at all against a call that declined to state a cost — the cap was skipped rather than applied. A limit that cannot be evaluated is not a limit.
+
+**Fix.** `assertCostKnown()` is one shared implementation: when the charter carries a spend boundary and the call states no cost, the call is refused with `cost_unknown`. The HyperCycle guard opts out of the scope checker's copy and applies the same rule itself, where it also knows the currency and the cumulative ledger.
+
+**Proven by:** `test/charter.test.js` — *a spend-capped charter refuses a call that states no cost*, *a charter with no spend limit accepts a call that states no cost*; `test/cli.test.js` — *the scope command states the cost of a capped call*; `addon/mcp/test.mjs` — *a capped charter refuses a call that states no cost*.
+
+---
+
+### D34 — The cost currency was not checked by the service *(medium)*
+**Severity: medium. Component: `service/lib/engine.js`, `addon/mcp/server.js`.**
+
+The HyperCycle guard refused a cost in a different currency from the cap, but the service's own `/api/check` compared a bare number against the cap's amount with no currency at all. A cap of "100 USDC" could be checked against 100 EUR.
+
+**Fix.** The service takes `costCurrency`. When the charter carries a spend limit, the call must state a currency (`currency_unknown`) and it must match the cap's currency (`currency_mismatch`). The MCP tool schema and the operator UI's simulation panel were updated to carry it.
+
+**Proven by:** `service/smoke.mjs` — *a cost with no currency is refused*, *a cost in the wrong currency is refused*.
+
+---
+
+### D35 — An unbounded lifetime and an unbounded scope list were accepted *(medium)*
+**Severity: medium. Component: `service/lib/engine.js`.**
+
+`ttlSeconds` was not bounded, so a charter could be minted with a lifetime of 10^15 seconds — one that effectively never expires. The scope list was not bounded either, so a charter could carry hundreds of patterns: expensive to match, impossible to read, and a denial-of-service surface for the matcher.
+
+**Fix.** The service refuses a `ttlSeconds` that is not a positive finite number (`malformed`), one above 365 days (`ttl_too_long`), a `expiresAt` further away than that, and a scope list longer than 64 entries (`too_many_scopes`).
+
+**Proven by:** `service/smoke.mjs` — *an unbounded ttlSeconds is refused*, *an oversized scope list is refused*.
+
+---
+
+### D36 — The service's clock skew let a charter outlive its expiry by half a minute *(low)*
+**Severity: low. Component: `service/lib/engine.js`.**
+
+The verification clock allowed 30 seconds of skew. The service issues *and* verifies the charters it holds, so it is reading its own clock back; a 30-second allowance only meant that a charter whose `expiresAt` had passed was still accepted for half a minute afterwards.
+
+**Fix.** The service's allowance is 5 seconds — enough to absorb jitter, short enough that the stated expiry is close to the real one. The library default is unchanged for callers verifying foreign charters.
+
+**Proven by:** `service/smoke.mjs` — *an expired charter does not verify* (a one-second charter, verified after the skew window).
+
+---
+
 ### How the independent audit was run, and what it changed
 
 The sixteen defects above (**D12–D27**) were not found by this audit's own test suite. They came from an **independent read-only audit** of the codebase by a separate agent, which reported fifteen confirmed findings (**C1–C15**; D27 was found by this audit while reading the protocol code).
@@ -618,6 +725,22 @@ Only then were the fixes applied. That discipline is why the defect list below i
 
 The honest conclusion: **the previous audit's conclusion was wrong.** It reported "11 defects fixed, six of them found by the audit" on a suite that was 60/60 green. A green unit suite is not evidence of correctness — it is evidence that the tested cases pass. Sixteen defects lived in exactly the paths the suite did not exercise.
 
+### How the second independent audit was run, and what it changed
+
+The **second** independent audit was aimed at a different surface: the local service, the MCP server, the installer and the renderer — the parts the first audit had not been pointed at. It reported eight findings (**F1–F8**) and modified nothing in the repository.
+
+The same discipline applied. A single proof script was written **outside** the repository and run against an **isolated service instance** — its own port, its own data directory — so the live ledger was untouched and no production state was at risk. The script exercised every finding as an *exploit*, with honest controls alongside, and it was re-run after every fix.
+
+The first run produced a result worth recording, because it is the kind of result that flatters you if you do not check it:
+
+> **6 of the auditor's 8 findings reproduced** — F1, F3, F5, F7, F8 and one cost case. **F2, F4 and F6 did not**, because D14, D15 and D17 had already closed them.
+
+So the second audit was right about the *layer* it aimed at and wrong about three specific findings, which had been fixed by the first round. The script also caught two errors in its own harness — a probe that read `valid` where the engine answers `ok`, and an expiry test that fell inside the service's clock-skew window. Both were corrected before any conclusion was drawn; neither correction favoured a "pass".
+
+Two of the reproduced findings were **not** what the auditor described. F3 was reported as "an attacker-supplied revocation envelope revokes unrelated charters". That was true of the mechanism — but the reproduction showed the deeper defect behind it: the engine accepted a `revokerDid` and **ignored it**, so the service signed with whatever key it held. Fixing only the envelope path would have left the identity binding broken. That is why D29 and D31 are separate entries.
+
+The second audit therefore produced **nine** defects (D28–D36): five from its own findings, four exposed by reproducing them. The proof script now runs **22/22** against the patched service, with the honest controls still failing as they should.
+
 ---
 
 ## 6. Risk register
@@ -627,6 +750,7 @@ The honest conclusion: **the previous audit's conclusion was wrong.** It reporte
 | Service holds the issuer key and delegatee keys | **High** | Mitigated | Loopback-only, owner-only file ACLs, gitignored. **Must not be exposed off-loopback without authentication.** Phase 1 should move the issuer to an OS keychain or a Midnight-hosted issuer. |
 | Delegatee private keys retained by the service | Medium | Accepted, disclosed | Required by the chain rule (D2). The service is therefore a high-value target. The UI states that the key is the agent's credential and must be handed over. |
 | No authentication between renderer and service | Medium | Accepted for loopback | The CORS allow-list restricts *browser* origins but is not authentication. A local process can call the API. Phase 1 should add a per-session token published to the add-on over IPC. |
+| The service's revocation authority is reachable by any local caller | Medium | Accepted, disclosed | `/api/revoke` with no named revoker is signed by the service's issuer key, which **is** entitled for every charter the service issued — so the rule "only the issuer, the principal or the delegatee may revoke" holds cryptographically, but any process that can reach the loopback port can exercise it. A caller that **names** a revoker is bound to that identity (D31) and to that identity's entitlement. Phase 1 should require an authenticated operator session before the service acts as the issuer on a caller's behalf. |
 | MCP spawns the service's interpreter with a fixed path | Low | Accepted | `command` is the absolute `process.execPath` at registration time. |
 | Audit trail grows unbounded | Low | Open | JSONL is append-only with no rotation. Acceptable at local scale; needs rotation before long-lived deployment. |
 | Compact compilation / proof generation | Low | Deferred | No Windows `compactc` asset, no WSL2, no Docker on this host. Custom Compact contracts belong in Linux CI. Proof artifacts come from CI; verification-side code runs on Windows. |
@@ -690,11 +814,11 @@ Both agents that already carry a `boxAccess` list were granted the box: `agent-l
 
 ## 8. Findings about the test strategy
 
-**The unit suite alone was not sufficient, and the audit proved it — twice.** Six of the first eleven defects (D1, D2, D3, D9, D10, D11) would have shipped with a green unit suite, and then so did **all sixteen** of the independent audit's findings (D12–D27), on a suite that was 60/60 green. They were caught because the audit added conformance layers that exercise the *whole* system the way a user does:
+**The unit suite alone was not sufficient, and the audit proved it — three times.** Six of the first eleven defects (D1, D2, D3, D9, D10, D11) would have shipped with a green unit suite, then so did **all sixteen** of the first independent audit's findings (D12–D27), on a suite that was 60/60 green, and then so did **all nine** of the second independent audit's findings (D28–D36), on a suite that was 86/86 green. They were caught because the audit added conformance layers that exercise the *whole* system the way a user does:
 
-1. **`service/smoke.mjs` — 54 assertions** against a live HTTP server: real issuance, real delegation chains, real attenuation refusals, real revocation, real CORS enforcement, real static-file containment, real audit-trail content, and the full identifier-alias matrix.
+1. **`service/smoke.mjs` — 75 assertions** against a live HTTP server: real issuance, real delegation chains, real attenuation refusals, real revocation, real CORS enforcement, real static-file containment, real audit-trail content, the full identifier-alias matrix, the trust anchor (a forged envelope, a caller-chosen clock, an unbounded grant, an empty allow-list) and revocation identity binding.
 2. **`service/integrity-probe.mjs` — 14 assertions** that walk a single charter through the whole lifecycle over HTTP — issue → persist → verify → authorise → refuse → revoke → audit — and then find that charter again *by the identifier the ledger displays*. This layer caught D9.
-3. **`addon/mcp/test.mjs` — 33 assertions** that spawn the MCP server as a child process, speak the actual stdio JSON-RPC protocol, complete a real handshake, and call every advertised tool — including the refusal paths.
+3. **`addon/mcp/test.mjs` — 37 assertions** that spawn the MCP server as a child process, speak the actual stdio JSON-RPC protocol, complete a real handshake, and call every advertised tool — including the refusal paths.
 4. **`addon/vault/verify-*.mjs` — live-app assertions** that drive the actual Mosaic process over CDP: the add-on is registered, tabbed, activated, mounted, rendering, the MCP server is serving tools inside the real app, and the artwork is actually painted. This layer caught D8 and D10, which no file-level test could have seen.
 
 Both are wired into CI (`service` job). The gap they close is permanent: a library test can only prove the library, and the failures above lived in the *glue* between the library, the store and the API.
@@ -707,6 +831,10 @@ There is a third pattern worth naming, because it nearly cost a real defect. Two
 
 **Recommendation carried forward:** treat `smoke.mjs`, `integrity-probe.mjs` and `mcp/test.mjs` as required checks, not optional extras.
 
+**And the fourth pattern, which the second audit exposed.** The service had its own implementation of rules the library already enforced — the issuer binding (D12), the revocation authority (D13), the attenuation (D14, D15). The library's rules were fixed and tested; the **service's copy of the same rules** was not. The library and the service are two implementations of one policy, and a fix in one is not a fix in the other. That is why the service now resolves a charter through a **shared resolver** and delegates every policy decision to the engine, and why the fix for D28–D36 is a trust anchor in the engine rather than a check bolted onto each route.
+
+The generalisable lesson: **when a rule is enforced in two places, it is two rules.** Audit them as two, and make them share one implementation before the next audit does it for you.
+
 ---
 
 ## 9. Reproduction
@@ -715,20 +843,20 @@ There is a third pattern worth naming, because it nearly cost a real defect. Two
 npm install
 
 # core
-npm test                 # 86/86 (7 files)
-#   test/security-audit.test.js   20 checks — the independent audit's findings
-#   test/cli.test.js               6 checks — the CLI's revocation round trip
+npm test                 # 89/89 (7 files)
+#   test/security-audit.test.js   20 checks — the first independent audit's findings
+#   test/cli.test.js               9 checks — the CLI's revocation round trip and cost rule
 npm run demo
 
 # service
 npm run serve            # 127.0.0.1:4520
-npm run smoke            # 54/54 against the running service
+npm run smoke            # 75/75 against the running service
 npm run probe            # 14/14 — full lifecycle over HTTP, then find it by the displayed id
 npm run lock:test        # 26/26 — single-instance lock: contention, stale takeover, recovery
 
 # MCP (needs the service running)
 cd addon && npm install && cd ..
-npm run test:mcp         # 36/36
+npm run test:mcp         # 37/37
 
 # Mosaic integration
 npm run addon:install    # registers the add-on, backs up addon-state.json
@@ -757,10 +885,11 @@ The dashboard is also reachable directly at `http://127.0.0.1:4520/` — same or
 - **The add-on now mounts inside the live Mosaic app**, and this was verified end-to-end rather than assumed (§4.1): registered → tab → activated → webview mounted → renderer executing with live service data → MCP server serving tools. The one caveat: the app's registry is in memory, so a fresh `npm run addon:install` requires the app to be restarted before the add-on appears. `addon/vault/restart-mosaic.mjs` does that cleanly.
 - **npm publication has not happened.** No publishing identity was established; the package is installable from a tarball and the repository is public, but `@mosaic/charter` is not on the registry.
 - **Compact and proof generation are out of scope for Phase 0** and remain unverified locally by design.
-- **The independent audit is a second opinion, not a proof.** It was run by a separate agent reading the code read-only, which is a genuinely different perspective from the audit that wrote the product — and it found sixteen defects that this audit's own 60/60 green suite had missed. That is the strongest available evidence against the earlier "11 defects, six of them found by the audit" conclusion, and it is why this report now records 27. But an audit is a sample: it is not proof that no further defect exists. The residual risk is stated plainly rather than rounded down.
-- **The proof scripts are outside the repository, so they cannot be re-run by a reader.** They live in the Hermes scratch directory, which is pruned. What survives is the *regressions* — 26 new tests that fail if any of the sixteen defects returns. A reader can verify the fixes without the proofs, but cannot re-derive the original exploits from this repository alone.
+- **The independent audits are a second opinion, not a proof.** They were run by separate agents reading the code read-only, which is a genuinely different perspective from the audit that wrote the product — and they found sixteen defects that this audit's own 60/60 green suite had missed, and then nine more that an 86/86 green suite had missed. That is the strongest available evidence against the earlier "11 defects, six of them found by the audit" conclusion, and it is why this report now records 36. But an audit is a sample: it is not proof that no further defect exists. The residual risk is stated plainly rather than rounded down.
+- **Two independent audits found the same class of defect in two different layers, which suggests a third layer may still have one.** Both rounds came back with "the rule was enforced against something the caller said". The library's rules were fixed in the first round; the **service's copy** of them turned out to be separate code with separate rules, and that is what the second round found. The product now has one engine, one resolver and one trust anchor, but a reader should treat "the service is the same as the library" as a claim to verify, not an assumption — and the third review should aim at the service, the installer and the renderer again.
+- **The proof scripts are outside the repository, so they cannot be re-run by a reader.** They live in the Hermes scratch directory, which is pruned. What survives is the *regressions* — 29 new tests plus 21 new service assertions that fail if any of the twenty-five independent-audit defects returns. A reader can verify the fixes without the proofs, but cannot re-derive the original exploits from this repository alone.
 - **The macOS CI jobs are intermittently cancelled by the runner, and that is not a test failure.** Runs `49416229431`, `49421162397`, `49421421716`, `49422462512` and `49430241161` each passed all eight jobs, including both macOS jobs. Run `49416919023` reports a failure whose two failing jobs are `node 20 on macos-latest` and `node 22 on macos-latest`, both with conclusion `cancelled` — a runner cancellation, not a red test. Every non-macOS job in that run succeeded, including the `service and MCP conformance` job, so nothing the macOS jobs depend on failed. The same macOS cancellation appeared in `49411437355`. **This is recorded rather than smoothed over:** a run whose conclusion is `failure` is a failure until a later run shows the same jobs passing, and the evidence for "not a code problem" is the *other* runs, not the cancelled ones.
 
 ---
 
-*Report generated 2026-12-15. Every result quoted above comes from a real command executed on this machine; no result is modelled or assumed. The sixteen independent-audit findings (D12–D27) were each reproduced with a proof script before the fix and re-proven closed afterwards.*
+*Report generated 2026-12-15. Every result quoted above comes from a real command executed on this machine; no result is modelled or assumed. The twenty-five independent-audit findings (D12–D36) were each reproduced with a proof script before the fix and re-proven closed afterwards — twenty of them against the library, and the five service-layer findings plus the four they exposed against an isolated live service instance.*

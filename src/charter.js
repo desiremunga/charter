@@ -520,8 +520,41 @@ export function verifyCharter(charter, opts = {}) {
  * @returns {{ allowed: true, matchedScope: string }}
  * @throws {CharterError}
  */
+/**
+ * A spend limit that cannot be evaluated is not a limit.
+ *
+ * When a charter carries a spend boundary, a call that does not state its
+ * cost cannot be shown to fit inside that boundary. The call is refused
+ * rather than waved through on the assumption that it is cheap.
+ *
+ * ONE implementation, shared by the scope checker, the HyperCycle guard
+ * and the local service, so all three fail in the same way.
+ *
+ * @param {object} charter      the charter (or its claims)
+ * @param {number|null} cost    the stated cost of the call
+ * @param {string|null} [costCurrency]
+ */
+export function assertCostKnown(charter, cost, costCurrency = null) {
+  const claims = charter?.claims ?? charter ?? {};
+  const boundaries = claims.boundaries ?? {};
+  const cap = boundaries.maxSpend ?? boundaries.dailySpend ?? null;
+  if (!cap) return;
+  if (cost === null || cost === undefined) {
+    throw new CharterError(
+      'cost_unknown',
+      'the charter carries a spend limit, so the call must state its cost',
+      { spendLimit: cap, currency: costCurrency },
+    );
+  }
+}
+
 export function checkScope(charter, call) {
-  const { resourceUri, method = null, cost = null } = call ?? {};
+  const {
+    resourceUri,
+    method = null,
+    cost = null,
+    requireCostWhenCapped = true,
+  } = call ?? {};
   if (!resourceUri) throw new CharterError('invalid_call', 'resourceUri is required');
 
   const claims = charter.claims;
@@ -546,7 +579,11 @@ export function checkScope(charter, call) {
   }
 
   const boundaries = claims.boundaries ?? {};
-  if (boundaries.allowedMethods?.length) {
+  // The allow-list is honoured when it is PRESENT, not when it is
+  // non-empty. An empty list is an explicit statement that no method is
+  // permitted; treating it as "no restriction" turned a deny-all into a
+  // permit-all.
+  if (Array.isArray(boundaries.allowedMethods)) {
     // Fail closed: a method allow-list that cannot be checked against the
     // call's method is not satisfied.
     if (!method) {
@@ -558,6 +595,18 @@ export function checkScope(charter, call) {
     if (!boundaries.allowedMethods.includes(m)) {
       throw new CharterError('method_violation', 'the method is not permitted by the charter', { method, allowedMethods: boundaries.allowedMethods });
     }
+  }
+
+  // A spend limit that cannot be evaluated is not a limit. When the
+  // charter carries a spend boundary and the call does not state a cost,
+  // the cap is unknowable, so the call is refused rather than waved
+  // through on the assumption that it is cheap.
+  //
+  // The guard evaluates the cost itself (it also has to know the currency
+  // and the cumulative spend), so it opts out here and applies the same
+  // rule through assertCostKnown().
+  if (requireCostWhenCapped !== false) {
+    assertCostKnown(claims, cost);
   }
 
   if (cost !== null && cost !== undefined) {

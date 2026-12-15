@@ -259,7 +259,7 @@ const ROUTES = {
     // three identifier forms.
     const resolved = engine.resolveCharterRef(body);
     const result = resolved.ok
-      ? engine.verify(resolved.charter, body)
+      ? engine.verify(resolved.charter)
       : { ok: false, error: 'not_found', message: 'no such charter', detail: null };
     return { status: result.ok ? 200 : 400, body: result };
   },

@@ -1,10 +1,42 @@
+
+/* ------------------------------------------------------------ new rules */
+
+test('the scope command states the cost of a capped call', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'charter-cli-cost-'));
+  try {
+    const file = path.join(dir, 'charter.json');
+    const issued = run([
+      'issue', '--scope', 'mcp://tool/*', '--delegatee', DELEGEE,
+      '--max-spend', '100', '--currency', 'USDC', '--out', file,
+    ], { CHARTER_ISSUER_KEY: KEY });
+    assert.equal(issued.code, 0, issued.stderr);
+
+    // No cost stated: the spend limit cannot be evaluated.
+    const noCost = run(['scope', '--file', file, '--resource', 'mcp://tool/x']);
+    assert.equal(noCost.code, 1);
+    assert.match(noCost.stdout + noCost.stderr, /cost_unknown/);
+
+    // A cost inside the limit is allowed.
+    const withCost = run(['scope', '--file', file, '--resource', 'mcp://tool/x', '--cost', '10']);
+    assert.equal(withCost.code, 0, withCost.stdout + withCost.stderr);
+    assert.match(withCost.stdout, /"allowed": true/);
+
+    // A cost beyond the limit is refused.
+    const tooMuch = run(['scope', '--file', file, '--resource', 'mcp://tool/x', '--cost', '1000']);
+    assert.equal(tooMuch.code, 1);
+    assert.match(tooMuch.stdout + tooMuch.stderr, /budget_violation/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /**
- * CLI regressions for the independent security audit.
+ * CLI regressions for the independent security audits.
  *
  * The CLI is the one surface a user can drive directly, and three of the
- * audit findings lived there: the revocation set was ignored (fail-open),
- * the revocation file was written in a shape the library could not read,
- * and the kid did not match the signing key.
+ * first audit's findings lived there: the revocation set was ignored
+ * (fail-open), the revocation file was written in a shape the library
+ * could not read, and the kid did not match the signing key.
  */
 
 import test from 'node:test';

@@ -530,11 +530,15 @@
       return;
     }
     const costRaw = $('s-cost').value.trim();
+    const currencyRaw = $('s-currency').value.trim();
     const payload = {
       charterId: id,
       method: $('s-method').value,
       resourceUri: $('s-uri').value.trim(),
       cost: costRaw === '' ? null : Number(costRaw),
+      // A charter with a spend limit cannot be checked without knowing the
+      // currency of the cost, so it travels with every check.
+      costCurrency: currencyRaw === '' ? null : currencyRaw.toUpperCase(),
     };
     try {
       const res = await api('/api/check', { method: 'POST', body: payload });

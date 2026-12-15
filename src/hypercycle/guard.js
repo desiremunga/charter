@@ -20,7 +20,7 @@
  * Phase 0 (Ed25519) charter and a Phase 1 (Midnight credential) charter.
  */
 
-import { checkScope, CharterError, verifyCharter } from '../charter.js';
+import { assertCostKnown, checkScope, CharterError, verifyCharter } from '../charter.js';
 import { bodyHash, decodeCharterHeader, verifyHolderAttestation } from './transport.js';
 
 /**
@@ -212,7 +212,15 @@ export function enforceCharter(ctx) {
     resourceUri: normaliseResourceUri(resourceUri),
     method,
     cost: null,
+    // The guard applies the spend rule itself below, where the currency
+    // and the cumulative ledger are known.
+    requireCostWhenCapped: false,
   });
+
+  // A spend cap that cannot be evaluated is not a cap: a call that does
+  // not state its cost cannot be shown to fit inside the charter's spend
+  // boundary, so it is refused.
+  assertCostKnown(verified.claims, cost, costCurrency);
 
   // 6: the cost of THIS call must fit the boundary (checked separately from
   // cumulative spend, which is checked below against the ledger).

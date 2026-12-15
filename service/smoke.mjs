@@ -105,7 +105,13 @@ check('chain has one link for a root', verified.json.chain?.length === 1, `got $
 console.log('\nscope check');
 const allowed = await api('/api/check', {
   method: 'POST',
-  body: { charterId: rootId, method: 'GET', resourceUri: 'hypercycle://node1/aim/2/mail/list' },
+  body: {
+    charterId: rootId,
+    method: 'GET',
+    resourceUri: 'hypercycle://node1/aim/2/mail/list',
+    cost: 1,
+    costCurrency: 'USDC',
+  },
 });
 check('in-scope call is allowed', allowed.json.ok === true && allowed.json.allowed === true, JSON.stringify(allowed.json).slice(0, 250));
 check('allowed call reports the matched scope', typeof allowed.json.matchedScope === 'string');
@@ -126,10 +132,43 @@ check('disallowed method is refused', badMethod.json.ok === false, JSON.stringif
 
 const tooExpensive = await api('/api/check', {
   method: 'POST',
-  body: { charterId: rootId, method: 'GET', resourceUri: 'hypercycle://node1/aim/2/mail/list', cost: 500 },
+  body: {
+    charterId: rootId,
+    method: 'GET',
+    resourceUri: 'hypercycle://node1/aim/2/mail/list',
+    cost: 500,
+    costCurrency: 'USDC',
+  },
 });
 check('over-budget call is refused', tooExpensive.json.ok === false, JSON.stringify(tooExpensive.json).slice(0, 200));
 check('over-budget refusal names budget_violation', tooExpensive.json.error === 'budget_violation', `got ${tooExpensive.json.error}`);
+
+const noCurrency = await api('/api/check', {
+  method: 'POST',
+  body: { charterId: rootId, method: 'GET', resourceUri: 'hypercycle://node1/aim/2/mail/list', cost: 1 },
+});
+check('a cost with no currency is refused', noCurrency.json.ok === false, JSON.stringify(noCurrency.json).slice(0, 200));
+check('the refusal names currency_unknown', noCurrency.json.error === 'currency_unknown', `got ${noCurrency.json.error}`);
+
+const wrongCurrency = await api('/api/check', {
+  method: 'POST',
+  body: {
+    charterId: rootId,
+    method: 'GET',
+    resourceUri: 'hypercycle://node1/aim/2/mail/list',
+    cost: 1,
+    costCurrency: 'EUR',
+  },
+});
+check('a cost in the wrong currency is refused', wrongCurrency.json.ok === false, JSON.stringify(wrongCurrency.json).slice(0, 200));
+check('the refusal names currency_mismatch', wrongCurrency.json.error === 'currency_mismatch', `got ${wrongCurrency.json.error}`);
+
+const noCost = await api('/api/check', {
+  method: 'POST',
+  body: { charterId: rootId, method: 'GET', resourceUri: 'hypercycle://node1/aim/2/mail/list' },
+});
+check('a capped charter refuses a call that states no cost', noCost.json.ok === false, JSON.stringify(noCost.json).slice(0, 200));
+check('the refusal names cost_unknown', noCost.json.error === 'cost_unknown', `got ${noCost.json.error}`);
 
 /* --------------------------------------------------------- delegation */
 
@@ -351,6 +390,185 @@ try {
   check('the renderer shell still serves', okFile.status === 200, `got ${okFile.status}`);
 } finally {
   fs.rmSync(siblingDir, { recursive: true, force: true });
+}
+
+/* --------------------------------------------------------- trust anchor */
+
+console.log('\ntrust anchor');
+
+// The service verifies the charters IT issued. A caller-supplied envelope
+// is only a pointer to one of them, never evidence in its own right, so a
+// self-signed forgery cannot be laundered through /api/verify or
+// /api/check.
+{
+  const lib = await import('../src/index.js');
+  const keylib = await import('../src/keys.js');
+  const canon = await import('../src/canonical.js');
+  const attacker = keylib.generateKeyPair();
+  const claims = {
+    version: 'charter/1',
+    delegationId: 'forged-smoke-0001',
+    principal: { did: attacker.did },
+    delegatee: { did: attacker.did },
+    issuer: { did: attacker.did },
+    scope: ['mcp://tool/**'],
+    boundaries: {},
+    issuedAt: Math.floor(Date.now() / 1000),
+    expiresAt: Math.floor(Date.now() / 1000) + 3600,
+  };
+  const forged = {
+    claims,
+    signature: {
+      alg: 'Ed25519',
+      kid: attacker.did,
+      value: keylib
+        .sign(attacker.privateKey, Buffer.from(canon.canonicalJson(claims), 'utf8'))
+        .toString('base64url'),
+    },
+  };
+
+  const v = await api('/api/verify', { method: 'POST', body: { charter: forged } });
+  check('a forged self-signed envelope does not verify', v.json.ok === false, JSON.stringify(v.json).slice(0, 200));
+
+  const c = await api('/api/check', {
+    method: 'POST',
+    body: { charter: forged, resourceUri: 'mcp://tool/x', method: 'DELETE' },
+  });
+  check('a forged self-signed envelope does not authorise a call', c.json.ok === false, JSON.stringify(c.json).slice(0, 200));
+}
+
+// The clock belongs to the server. A caller cannot move it.
+{
+  const shortLived = await api('/api/charters', {
+    method: 'POST',
+    body: {
+      principalDid,
+      delegateeDid,
+      scope: ['hypercycle://*/aim/*/mail/**'],
+      boundaries: {},
+      ttlSeconds: 1,
+    },
+  });
+  const shortId = shortLived.json.charter.claims.delegationId;
+  // The service allows a small clock skew, so wait past it.
+  await new Promise((r) => setTimeout(r, 7000));
+
+  const plain = await api('/api/verify', { method: 'POST', body: { charterId: shortId } });
+  check('an expired charter does not verify', plain.json.ok === false, JSON.stringify(plain.json).slice(0, 200));
+
+  const withNow = await api('/api/verify', { method: 'POST', body: { charterId: shortId, now: 0 } });
+  check('a caller-supplied now cannot resurrect an expired charter', withNow.json.ok === false, JSON.stringify(withNow.json).slice(0, 200));
+
+  const withSkew = await api('/api/verify', { method: 'POST', body: { charterId: shortId, clockSkewSeconds: 1000000000 } });
+  check('a caller-supplied clock skew cannot resurrect an expired charter', withSkew.json.ok === false, JSON.stringify(withSkew.json).slice(0, 200));
+}
+
+// A charter is a bounded grant.
+{
+  const unbounded = await api('/api/charters', {
+    method: 'POST',
+    body: {
+      principalDid,
+      delegateeDid,
+      scope: ['hypercycle://*/aim/*/mail/**'],
+      boundaries: {},
+      ttlSeconds: 1e15,
+    },
+  });
+  check('an unbounded ttlSeconds is refused', unbounded.json.ok === false, JSON.stringify(unbounded.json).slice(0, 200));
+
+  const manyScopes = await api('/api/charters', {
+    method: 'POST',
+    body: {
+      principalDid,
+      delegateeDid,
+      scope: Array.from({ length: 200 }, (_, i) => `hypercycle://node${i}/aim/0/mail/**`),
+      boundaries: {},
+      ttlSeconds: 3600,
+    },
+  });
+  check('an oversized scope list is refused', manyScopes.json.ok === false, JSON.stringify(manyScopes.json).slice(0, 200));
+}
+
+// An empty method allow-list is a deny-all, not a permit-all.
+{
+  const empty = await api('/api/charters', {
+    method: 'POST',
+    body: {
+      principalDid,
+      delegateeDid,
+      scope: ['hypercycle://*/aim/*/mail/**'],
+      boundaries: { allowedMethods: [] },
+      ttlSeconds: 3600,
+    },
+  });
+  const emptyId = empty.json.charter?.claims?.delegationId;
+  const c = await api('/api/check', {
+    method: 'POST',
+    body: { charterId: emptyId, method: 'DELETE', resourceUri: 'hypercycle://node1/aim/2/mail/list' },
+  });
+  check('an empty allowedMethods list refuses every method', c.json.ok === false, JSON.stringify(c.json).slice(0, 200));
+}
+
+/* -------------------------------------------------------- revocation identity */
+
+console.log('\nrevocation identity');
+
+// The revoker that is named has to be the revoker that signs. The service
+// used to accept a `revokerDid` and ignore it, signing the revocation
+// with whatever key it happened to hold.
+{
+  const keylib3 = await import('../src/keys.js');
+  const stranger = keylib3.generateKeyPair();
+  const target = await api('/api/charters', {
+    method: 'POST',
+    body: {
+      principalDid,
+      delegateeDid: stranger.did,
+      scope: ['hypercycle://*/aim/*/mail/**'],
+      boundaries: {},
+      ttlSeconds: 3600,
+    },
+  });
+  const targetId = target.json.charter.claims.delegationId;
+
+  const unknownRevoker = await api('/api/revoke', {
+    method: 'POST',
+    body: { charterId: targetId, reason: 'not entitled', revokerDid: stranger.did },
+  });
+  check('a revoker the service holds no key for is refused',
+    unknownRevoker.json.ok === false, JSON.stringify(unknownRevoker.json).slice(0, 200));
+  check('the refusal names no_revoker_key',
+    unknownRevoker.json.error === 'no_revoker_key', `got ${unknownRevoker.json.error}`);
+
+  const notEntitled = await api('/api/revoke', {
+    method: 'POST',
+    body: { charterId: targetId, reason: 'not entitled', revokerDid: delegateeDid },
+  });
+  check('a revoker that is not entitled for the charter is refused',
+    notEntitled.json.ok === false, JSON.stringify(notEntitled.json).slice(0, 200));
+  check('the refusal names revoker_not_entitled',
+    notEntitled.json.error === 'revoker_not_entitled', `got ${notEntitled.json.error}`);
+
+  const stillLive = await api('/api/verify', { method: 'POST', body: { charterId: targetId } });
+  check('the charter is still live after the refused revocations',
+    stillLive.json.ok === true, JSON.stringify(stillLive.json).slice(0, 200));
+
+  // A supplied key that does not match the named revoker is refused.
+  const other = keylib3.generateKeyPair();
+  const mismatch = await api('/api/revoke', {
+    method: 'POST',
+    body: {
+      charterId: targetId,
+      reason: 'mismatch',
+      revokerDid: stranger.did,
+      revokerPrivateKey: other.privateKey.toString('base64url'),
+    },
+  });
+  check('a supplied key that is not the named revoker is refused',
+    mismatch.json.ok === false, JSON.stringify(mismatch.json).slice(0, 200));
+  check('the refusal names revoker_mismatch',
+    mismatch.json.error === 'revoker_mismatch', `got ${mismatch.json.error}`);
 }
 
 /* -------------------------------------------------------------- done */

@@ -177,7 +177,8 @@ server.tool(
     delegationId: z.string().describe('Identifier of the charter to check against. Accepts the full delegation id, the short id shown in the ledger, or the claims digest.'),
     resourceUri: z.string().describe('The resource URI of the proposed call, e.g. "hypercycle://node1/aim/2/mail/list".'),
     method: z.string().optional().describe('HTTP method of the proposed call, e.g. GET. Omit only when the charter does not restrict methods.'),
-    cost: z.number().nonnegative().optional().describe('Cost of the call, if known.'),
+    cost: z.number().nonnegative().optional().describe('Cost of the call. Required when the charter carries a spend limit.'),
+    costCurrency: z.string().min(1).optional().describe('Currency of the cost. Must match the charter spend currency when the charter has one.'),
   },
   async (args) => {
     const res = await call('/api/check', {
@@ -187,6 +188,7 @@ server.tool(
         resourceUri: args.resourceUri,
         method: args.method ?? null,
         cost: args.cost ?? null,
+        costCurrency: args.costCurrency ?? null,
       },
     });
     if (res.ok) {
@@ -202,6 +204,7 @@ server.tool(
   {
     delegationId: z.string().describe('Identifier of the charter to revoke. Accepts the full delegation id, the short id shown in the ledger, or the claims digest.'),
     reason: z.string().optional().describe('Why it is being revoked. Recorded in the revocation record and the audit trail.'),
+    revokerDid: z.string().optional().describe('Identity of the revoker. The service only signs with a key it holds for that identity, and only if that identity is the issuer, principal or delegatee of this charter. Omit to revoke as the service issuer.'),
   },
   async (args) => {
     const res = await call('/api/revoke', {

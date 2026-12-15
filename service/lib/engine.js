@@ -36,6 +36,21 @@ import {
   findDelegateeKey,
 } from './store.js';
 
+/**
+ * The server's clock skew allowance, in seconds. Not caller-controllable.
+ *
+ * The service issues and verifies the charters it holds, so it is reading
+ * its own clock back. A small allowance is enough to absorb a little
+ * jitter without letting a charter outlive its stated expiry by much.
+ */
+const CLOCK_SKEW_SECONDS = 5;
+
+/** The longest charter lifetime the service will issue. */
+const MAX_TTL_SECONDS = 31536000; // 365 days
+
+/** The most scope entries a single charter may carry. */
+const MAX_SCOPE_ENTRIES = 64;
+
 /** Wrap a thrown CharterError into a structured refusal. */
 function refuse(err) {
   if (err instanceof CharterError) {
@@ -86,10 +101,27 @@ function parentResolver() {
  * @returns {{ok: true, charter: object, record: object}|{ok: false, error: string, message: string}}
  */
 export function resolveCharterRef(args = {}) {
-  // A literal envelope wins over any id.
+  // A literal envelope is only ever a POINTER.
+  //
+  // The service used to hand the caller's envelope straight back as the
+  // charter to verify. A caller could therefore mint a self-signed
+  // envelope, hand it over, and have the service report it as a valid
+  // charter - the signature verified against the attacker's own key, so
+  // it was internally consistent, and the service had no trust anchor to
+  // say otherwise. The envelope is now used only to FIND the record the
+  // service itself issued; the bytes that get verified are always the
+  // service's own.
   if (args.charter && typeof args.charter === 'object' && args.charter.claims) {
     const rec = findCharter(args.charter.claims.delegationId);
-    return { ok: true, charter: args.charter, record: rec };
+    if (!rec) {
+      return {
+        ok: false,
+        error: 'not_found',
+        message: 'no charter with that delegation id was issued by this service',
+        detail: null,
+      };
+    }
+    return { ok: true, charter: rec.charter, record: rec };
   }
   const id = args.charterId ?? args.delegationId ?? args.id ?? args.shortId ?? '';
   const rec = findCharter(typeof id === 'string' ? id : '');
@@ -102,6 +134,41 @@ export function resolveCharterRef(args = {}) {
     };
   }
   return { ok: true, charter: rec.charter, record: rec };
+}
+
+/**
+ * The service's trust anchor.
+ *
+ * The service only speaks for authority it issued itself. A charter is
+ * trusted when the issuer that signed it is either:
+ *   - the service's own issuer key (a root charter), or
+ *   - a delegatee the service has itself delegated to (a delegated child).
+ *
+ * A charter signed by any other key is refused, even when its signature
+ * is internally consistent. A self-consistent signature is not a grant
+ * of authority; it is only a proof that whoever made it is who they say
+ * they are.
+ */
+function assertTrustedIssuer(charter) {
+  const issuerDid = charter?.claims?.issuer?.did ?? null;
+  if (!issuerDid) {
+    return { ok: false, error: 'malformed', message: 'charter carries no issuer', detail: null };
+  }
+  const issuer = loadIssuerKey();
+  if (issuerDid === issuer.did) return { ok: true };
+  // Every delegatee the service has delegated to is a key it vouched for.
+  const vouched = new Set(
+    listCharters()
+      .map((r) => r.charter?.claims?.delegatee?.did)
+      .filter(Boolean),
+  );
+  if (vouched.has(issuerDid)) return { ok: true };
+  return {
+    ok: false,
+    error: 'untrusted_issuer',
+    message: 'this charter was not issued by this service',
+    detail: { issuerDid },
+  };
 }
 
 /**
@@ -169,6 +236,63 @@ export function issue(args = {}) {
       label = null,
       metadata = null,
     } = args;
+
+    // A charter is a bounded grant. An unbounded lifetime or an unbounded
+    // scope list is not a bounded grant, and both used to be accepted:
+    // a ttlSeconds of 1e15 minted a charter that effectively never
+    // expired, and a 500-entry scope list made every request expensive to
+    // match and impossible to read.
+    if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
+      return {
+        ok: false,
+        error: 'malformed',
+        message: 'ttlSeconds must be a positive, finite number',
+        detail: { ttlSeconds: String(ttlSeconds) },
+      };
+    }
+    if (ttlSeconds > MAX_TTL_SECONDS) {
+      return {
+        ok: false,
+        error: 'ttl_too_long',
+        message: `ttlSeconds must not exceed ${MAX_TTL_SECONDS} (365 days)`,
+        detail: { ttlSeconds, max: MAX_TTL_SECONDS },
+      };
+    }
+    if (!Array.isArray(scope) || scope.length === 0) {
+      return {
+        ok: false,
+        error: 'malformed',
+        message: 'scope must be a non-empty array',
+        detail: null,
+      };
+    }
+    if (scope.length > MAX_SCOPE_ENTRIES) {
+      return {
+        ok: false,
+        error: 'too_many_scopes',
+        message: `a charter may carry at most ${MAX_SCOPE_ENTRIES} scope entries`,
+        detail: { count: scope.length, max: MAX_SCOPE_ENTRIES },
+      };
+    }
+    if (expiresAt !== null && expiresAt !== undefined) {
+      const lifetime = Number(expiresAt) - Math.floor(Date.now() / 1000);
+      if (!Number.isFinite(lifetime) || lifetime <= 0) {
+        return {
+          ok: false,
+          error: 'malformed',
+          message: 'expiresAt must be a finite timestamp in the future',
+          detail: { expiresAt: String(expiresAt) },
+        };
+      }
+      if (lifetime > MAX_TTL_SECONDS) {
+        return {
+          ok: false,
+          error: 'ttl_too_long',
+          message: `expiresAt must not be more than ${MAX_TTL_SECONDS} seconds (365 days) away`,
+          detail: { expiresAt, max: MAX_TTL_SECONDS },
+        };
+      }
+    }
 
     let parent = null;
     if (parentDelegationId) {
@@ -292,9 +416,16 @@ export function verify(charterOrId = null, opts = {}) {
       return { ok: false, error: 'malformed', message: 'charter must carry claims', detail: null };
     }
 
+    // The clock is the server's. The request body used to be passed
+    // straight through as verification options, so a caller could put
+    // `now: 0` in the body and resurrect an expired charter, or ask for a
+    // clock skew of a billion seconds and do the same.
+    const trusted = assertTrustedIssuer(charter);
+    if (!trusted.ok) return trusted;
+
     const result = verifyCharter(charter, {
-      now: opts.now,
-      clockSkewSeconds: opts.clockSkewSeconds,
+      now: Math.floor(Date.now() / 1000),
+      clockSkewSeconds: CLOCK_SKEW_SECONDS,
       revoked: revocationSet(),
       resolveParent: parentResolver(),
     });
@@ -334,7 +465,7 @@ export function verify(charterOrId = null, opts = {}) {
  */
 export function check(args = {}) {
   try {
-    const { resourceUri, method = null, cost = null } = args;
+    const { resourceUri, method = null, cost = null, costCurrency = null } = args;
     // The same aliases every other endpoint takes.
     const resolved = resolveCharterRef(args);
     if (!resolved.ok) return resolved;
@@ -346,6 +477,38 @@ export function check(args = {}) {
     // A revoked or expired charter refuses the call regardless of scope.
     const v = verify(charter);
     if (!v.ok) return v;
+
+    // The currency of a cost has to be the currency of the cap. A cap of
+    // "100 USDC" that can be spent as 100 EUR is not a cap, and a cost
+    // with no currency at all cannot be compared to either.
+    const boundaries = charter.claims.boundaries ?? {};
+    const cap = boundaries.maxSpend ?? boundaries.dailySpend ?? null;
+    if (cap && cost !== null && cost !== undefined) {
+      if (!costCurrency) {
+        return {
+          ok: false,
+          error: 'currency_unknown',
+          message: 'the charter carries a spend limit, so the call must state the currency of its cost',
+          detail: { spendLimit: cap },
+        };
+      }
+      if (cap.currency && costCurrency !== cap.currency) {
+        return {
+          ok: false,
+          error: 'currency_mismatch',
+          message: 'the call currency does not match the charter spend currency',
+          detail: { callCurrency: costCurrency, charterCurrency: cap.currency },
+        };
+      }
+      if (boundaries.dailySpend && cost > boundaries.dailySpend.amount) {
+        return {
+          ok: false,
+          error: 'budget_violation',
+          message: 'the call cost exceeds the charter dailySpend',
+          detail: { cost, dailySpend: boundaries.dailySpend },
+        };
+      }
+    }
 
     const scope = checkScope(charter, { resourceUri, method, cost });
     audit({
@@ -397,7 +560,11 @@ export function check(args = {}) {
  */
 export function revoke(args = {}) {
   try {
-    const { reason = 'revoked by operator', revokerPrivateKey = null } = args;
+    const {
+      reason = 'revoked by operator',
+      revokerPrivateKey = null,
+      revokerDid = null,
+    } = args;
     // The same aliases every other endpoint takes. This endpoint used to
     // accept `delegationId` only, so a caller using the alias the other
     // endpoints take got `not_found` for a charter that existed.
@@ -427,6 +594,47 @@ export function revoke(args = {}) {
         };
       }
       key = { privateKey: priv, did: didFromPrivateKey(priv) };
+      // When the caller names a revoker AND supplies a key, the key has to
+      // BE that revoker. Otherwise the audit trail records one identity
+      // while a different key signs the revocation.
+      if (revokerDid && revokerDid !== key.did) {
+        return {
+          ok: false,
+          error: 'revoker_mismatch',
+          message: 'the supplied revoker key is not the named revoker',
+          detail: { namedRevoker: revokerDid, keyDid: key.did },
+        };
+      }
+    } else if (revokerDid) {
+      // The caller named WHO is revoking. The service must act as THAT
+      // identity: it must not sign with some other key and then record the
+      // caller's claimed identity. The named revoker has to be one the
+      // service holds a key for, and it has to be entitled for THIS
+      // charter.
+      if (revokerDid === issuer.did) {
+        key = { privateKey: issuer.privateKey, did: issuer.did };
+      } else {
+        const held = findDelegateeKey(revokerDid);
+        if (held) key = { privateKey: held, did: revokerDid };
+      }
+      if (!key) {
+        return {
+          ok: false,
+          error: 'no_revoker_key',
+          message: 'the service holds no key for the revoker identity that was named',
+          detail: { namedRevoker: revokerDid, entitled: [...entitled] },
+        };
+      }
+      if (!entitled.has(key.did)) {
+        return {
+          ok: false,
+          error: 'revoker_not_entitled',
+          message:
+            'the named revoker is not the issuer, the principal or the delegatee '
+            + 'of this charter, so it cannot revoke it',
+          detail: { namedRevoker: key.did, entitled: [...entitled] },
+        };
+      }
     } else if (entitled.has(issuer.did)) {
       key = { privateKey: issuer.privateKey, did: issuer.did };
     } else {

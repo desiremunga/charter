@@ -233,7 +233,7 @@ mcp://tool/*#POST                any tool, POST only
 
 ## Security properties
 
-Verified by the test suite (**86 tests across 7 files, all passing** — 60 original, 20 security regressions from the independent audit, 6 CLI regressions):
+Verified by the test suite (**89 tests across 7 files, all passing** — 60 original, 20 security regressions from the first independent audit, 9 CLI regressions):
 
 | Property | Enforced by |
 |---|---|
@@ -275,22 +275,42 @@ Verified by the test suite (**86 tests across 7 files, all passing** — 60 orig
 | A generated private key never reaches stdout | the key goes to stderr |
 | A hostile, deeply nested envelope fails as a charter error | canonicalisation depth limit |
 | The signed-header order is locale-independent | UTF-16 code unit sort |
+| **The service verifies only the charters it issued** | trust anchor in the engine |
+| **A forged envelope cannot be laundered through the API** | a caller-supplied envelope is a pointer, never evidence |
+| **The service's clock cannot be moved by the caller** | the server owns the clock and the skew |
+| **The named revoker is the revoker that signs** | identity and entitlement are both checked |
+| An empty method allow-list permits no method | the allow-list is honoured when present |
+| A spend cap is evaluated even when the call states no cost | `cost_unknown` |
+| The cost currency must match the cap's currency | currency check in the service |
+| A charter's lifetime and scope list are bounded | 365 days, 64 entries |
 
-### The independent audit
+### The independent audits
 
-Sixteen further defects (**D12–D27** in `docs/AUDIT-REPORT.md`) were found by an
-independent read-only audit and are now fixed and regression-tested. The two
-serious ones were **forgeries**:
+Twenty-five further defects were found by **two** independent read-only
+audits and are now fixed and regression-tested. The serious ones were
+**forgeries**:
 
 - the signed claims could name a **different issuer** than the key that signed
   them, so anyone with any key could mint a Charter impersonating anyone;
 - revocation authority was read from a **self-asserted field** inside the
-  signed bytes, so anyone could revoke anyone's Charter.
+  signed bytes, so anyone could revoke anyone's Charter;
+- the local service **verified whatever envelope a caller handed it**, so
+  anyone could mint a self-signed "Charter" and have the service bless it;
+- the request body was passed straight through as verification options, so a
+  caller could **move the service's clock** and resurrect an expired Charter;
+- a **named revoker was ignored**, so the service signed with whatever key it
+  happened to hold.
 
 Every finding was **reproduced with a proof script before anything was
 changed**, and re-proven closed afterwards. The proof scripts live outside the
 repository; the repository was verifiably clean throughout. A green unit suite
 is not evidence of correctness — it is evidence that the tested cases pass.
+
+The second audit aimed at the **service** rather than the library, and it
+found the same class of defect in a different layer: the service had its own
+copy of rules the library already enforced. The fix was to give the product
+**one trust anchor, one resolver and one policy engine**, so that "the issuer
+is bound to the key that signed" means the same thing in every place.
 
 ---
 

@@ -123,6 +123,25 @@ test('a revocation targeting a different charter is rejected', () => {
 
 test('scope admits a matching call', () => {
   const { charter } = setup();
+  // The charter carries a spend limit, so the call must state its cost.
+  const res = checkScope(charter, {
+    resourceUri: 'hypercycle://node-eu-1/aim/0/mail/envelope',
+    method: 'POST',
+    cost: 10,
+  });
+  assert.equal(res.allowed, true);
+});
+
+test('a spend-capped charter refuses a call that states no cost', () => {
+  const { charter } = setup();
+  assert.throws(
+    () => checkScope(charter, { resourceUri: 'hypercycle://node-eu-1/aim/0/mail/envelope', method: 'POST' }),
+    (e) => e.code === 'cost_unknown',
+  );
+});
+
+test('a charter with no spend limit accepts a call that states no cost', () => {
+  const { charter } = setup({ boundaries: { maxCalls: 3 } });
   const res = checkScope(charter, { resourceUri: 'hypercycle://node-eu-1/aim/0/mail/envelope', method: 'POST' });
   assert.equal(res.allowed, true);
 });
