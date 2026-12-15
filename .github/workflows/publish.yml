@@ -17,6 +17,11 @@ on:
     types: [published]
   workflow_dispatch:
 
+# One run at a time, for the same reason as the test workflow.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   packages: write

@@ -6,12 +6,24 @@ on:
   pull_request:
   workflow_dispatch:
 
+# One run at a time per branch. Pushing while a run is queued used to stack
+# several runs on the same ref, and every one of them queued for the same
+# runners - which is how the macOS jobs came to be evicted while waiting.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test:
     name: node ${{ matrix.node }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # The macOS runner pool is small and heavily contended. Staggering the
+      # matrix means the two macOS jobs do not queue for a runner at the same
+      # moment - one of them used to be evicted while waiting, and a job
+      # evicted while waiting has NO steps and reads as a failure.
+      max-parallel: 2
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: ['20', '22']
