@@ -282,7 +282,7 @@ mcp://tool/*#POST                any tool, POST only
 
 ## Security properties
 
-Verified by the test suite (**95 tests across 8 files, all passing** — 60 original, 20 security regressions from the first independent audit, 9 CLI regressions, 6 renderer regressions):
+Verified by the test suite (**97 tests across 8 files, all passing** — 60 original, 20 security regressions from the first independent audit, 9 CLI regressions, 8 renderer regressions):
 
 | Property | Enforced by |
 |---|---|
@@ -360,6 +360,27 @@ found the same class of defect in a different layer: the service had its own
 copy of rules the library already enforced. The fix was to give the product
 **one trust anchor, one resolver and one policy engine**, so that "the issuer
 is bound to the key that signed" means the same thing in every place.
+
+### The live UI pass
+
+Then the product was driven **inside the running Mosaic app**, clicking the
+real buttons in the real webview. Three more defects came out of it, none of
+which any unit suite could see:
+
+- a rendered verdict kept the panel's **empty-state class**, so a real result
+  sat inside a "nothing here" frame;
+- the app was serving an **installed copy** of the renderer, not the
+  repository, so a fixed renderer could sit on disk while the app kept
+  running the old one;
+- the charter pickers **defaulted to the oldest grant** in an append-only
+  ledger — a grant that had expired — and the verification gate was picking
+  its test subject by the same sloppy match, so it was reporting a defect
+  that did not exist.
+
+The third one is the lesson worth keeping: **a gate that chooses its subject
+by a fuzzy match is a gate people learn to ignore.** The picker now defaults
+to the newest live charter, and the gate selects the charter it just issued,
+by delegation id.
 
 ---
 

@@ -123,6 +123,14 @@ const issued = JSON.parse(await evalIn(WS, `(async () => {
 
 console.log('\nISSUING');
 check('the issue form produced a result in the live UI', issued.ok === true, String(issued.text).slice(0, 220));
+
+// The delegation id of the charter THIS run issued. It is needed below,
+// because the ledger is append-only: a picker that is matched on the scope
+// alone finds every charter this gate has ever issued, and the oldest ones
+// have expired. Simulating against those proves nothing and looks like a
+// product fault when the product is right to refuse them.
+const issuedId = (String(issued.text).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i) || [])[0] || '';
+check('the issue result carries a full delegation id', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(issuedId), issuedId || String(issued.text).slice(0, 260));
 check('no form control was missing', (issued.errs ?? []).every((e) => e === null), JSON.stringify(issued.errs));
 check('the UI result shows the scope that was typed', /live-ui-probe/.test(String(issued.text)), String(issued.text).slice(0, 260));
 check('the UI result shows the delegation id', /delegation/i.test(String(issued.text)), String(issued.text).slice(0, 260));
@@ -172,8 +180,9 @@ const sim = JSON.parse(await evalIn(WS, `(async () => {
   const sel = document.querySelector('#s-charter');
   if (!sel) return JSON.stringify({ ok: false, errs: ['missing #s-charter'] });
   const opts = [...sel.options].map(o => ({ v: o.value, t: o.textContent }));
-  const probe = opts.find(o => /live-ui-probe/.test(o.t) || /live-ui-probe/.test(o.v));
-  if (!probe) return JSON.stringify({ ok: false, errs: ['no probe charter in the select'], opts });
+  const probe = opts.find(o => o.v === ${JSON.stringify(issuedId)});
+  if (!probe) return JSON.stringify({ ok: false, errs: ['the charter this run issued is not in the picker'], opts: opts.slice(0, 8) });
+  if (/expired|revoked/i.test(probe.t)) return JSON.stringify({ ok: false, errs: ['the charter this run issued is already dead: ' + probe.t], opts: opts.slice(0, 8) });
   errs.push(set('#s-charter', probe.v));
   errs.push(set('#s-method', 'POST'));
   errs.push(set('#s-uri', 'mcp://tool/live-ui-probe/charge'));

@@ -260,7 +260,19 @@
         return `<option value="${esc(c.delegationId)}">${esc(label)}</option>`;
       }).join('');
       node.innerHTML = `<option value="">— select a charter —</option>${options}`;
-      if (current && state.charters.some((c) => c.delegationId === current)) node.value = current;
+      if (current && state.charters.some((c) => c.delegationId === current)) {
+        node.value = current;
+      } else {
+        // Default to the newest LIVE charter. The ledger is append-only, so
+        // a long-running install fills the picker with grants that expired
+        // or were revoked hours ago. Handing the operator one of those by
+        // default produces a verdict that can only be "refused", which reads
+        // like a fault in the product rather than in the choice. The status
+        // is still printed on every option, so nothing is hidden.
+        const live = state.charters.filter((c) => c.status === 'active');
+        const newest = live.reduce((a, c) => (a === null || c.expiresAt > a.expiresAt ? c : a), null);
+        if (newest) node.value = newest.delegationId;
+      }
     }
 
     const parent = $('f-parent');

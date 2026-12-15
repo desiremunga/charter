@@ -55,7 +55,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Single-instance lock | `node service/lock.test.mjs` — contention, stale takeover, corrupt-lock recovery | **26/26 pass** (§4.4) |
 | Operator UI | driven in real Chromium: issued a charter, ran allowed + refused calls, verified, audited, revoked | **Pass** |
 | Operator UI, in Mosaic | mounted as add-on #18 in the live Mosaic app; the renderer ran inside `mosaic-addon://charter` with live service data | **Pass** — see §4.1 |
-| Operator UI, end-to-end in the live app | `node addon/vault/verify-live-ui.mjs` — clicks Issue in the real webview, proves the ledger grew by exactly one, then drives the real simulation panel for an allowed and a refused call | **12/12 pass** — see §4.1 and D37–D38 |
+| Operator UI, end-to-end in the live app | `node addon/vault/verify-live-ui.mjs` — clicks Issue in the real webview, proves the ledger grew by exactly one, then drives the real simulation panel for an allowed and a refused call | **13/13 pass** — see §4.1 and D37–D39 |
 | Generated artwork | loaded and painted inside the live Mosaic webview | **Pass** — 14/14 checks (§4.2) |
 | Packaging | `npm pack` → clean-project install → import → CLI | **Pass** |
 | Mosaic install | add-on registered (backup written); MCP registered as 17th plugin | **Pass**, 16 pre-existing plugins preserved |
@@ -64,13 +64,13 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Independent exploit proofs | a proof script run against an isolated service instance (its own port, its own data directory), outside the repository | **22/22 pass** — every finding of the second independent audit re-proven closed |
 | CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green, in run `49458306621` on the final commit of this series and in `49457633863` on the commit before it (the commit that installs the service as a durable scheduled task); earlier green runs `49450476018`, `49449613619`, `49446944515`, `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`, `49435369911`, `49438573311`, `49442135332`, `49442598663`. The macOS jobs are **intermittently cancelled by the runner** in other runs — a cancelled job has *no steps at all*, which is what distinguishes runner contention from a test failure. See §10 |
 
-**Defects found and fixed: 38.** All are listed in §5 with root cause and regression coverage.
+**Defects found and fixed: 39.** All are listed in §5 with root cause and regression coverage.
 
 - **D1–D11** were found by this audit against a 60/60 green suite.
 - **D12–D27** came from the **first independent read-only audit** by a separate agent. Fifteen of them were reported as findings **C1–C15**; every one was independently reproduced with a proof script *before* anything was changed, and re-proven closed afterwards (§5, "How the independent audit was run").
 - **D28–D36** came from the **second independent read-only audit**, which targeted the service, MCP server, installer and renderer rather than the library. It reported eight findings (**F1–F8**); **three of them (F2, F4, F6) were already closed** by D14, D15 and D17, and the other five were reproduced and fixed — together with four further defects the reproductions exposed (D31–D34). All nine are proven closed by a 22-check exploit script run against an isolated service instance.
-- **D37–D38** came from the **live end-to-end UI pass** — driving the real renderer inside the running Mosaic app and clicking the real buttons. D37 was a presentation defect in the renderer (a rendered verdict kept its empty-state class). D38 was a verification gap: Mosaic serves an *installed copy* of a `dev` add-on, so a patched renderer can sit in the repository while the app keeps serving the old one.
-- Six of D1–D11, **all sixteen** of D12–D27, **all nine** of D28–D36 and **both** of D37–D38 would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
+- **D37–D39** came from the **live end-to-end UI pass** — driving the real renderer inside the running Mosaic app and clicking the real buttons. D37 was a presentation defect in the renderer (a rendered verdict kept its empty-state class). D38 was a verification gap: Mosaic serves an *installed copy* of a `dev` add-on, so a patched renderer can sit in the repository while the app keeps serving the old one. D39 was found when the live gate started failing against a ledger large enough to expose its own sloppy selection.
+- Six of D1–D11, **all sixteen** of D12–D27, **all nine** of D28–D36, **both** of D37–D38 and **D39** would have shipped with a green unit suite. That is the central finding of this report: **a green suite is not evidence of correctness.**
 
 **Outstanding risk (not a defect, a deployment constraint):** the service binds `127.0.0.1:4520` and holds the issuer private key. It must not be exposed off-loopback without authentication. See §6.
 
@@ -794,6 +794,27 @@ The failure was *not* a product bug: the service was new, the repository was new
 **Fix.** The rule is now stated where it will be read: the installer prints where it installed to, the live UI verifier's header warns that it tests the **installed** copy and that the installer must be re-run after any renderer edit, and the live verifier **proves** it is testing current code by checking that the served script contains the current markers before it runs its assertions.
 
 **Proven by:** `addon/vault/verify-live-ui.mjs` — the check *served renderer carries the currency fix* fails loudly if the installed copy is stale, rather than reporting a confusing verdict failure.
+
+---
+
+### D39 — The charter pickers defaulted to a dead grant, and the gate that should have caught it was picking the wrong one *(medium, product + verification gap)*
+**Severity: medium. Component: `addon/mosaic-addon/charter/renderer/app.js`, `addon/vault/verify-live-ui.mjs`.**
+
+The ledger is **append-only**. The Verify and Simulate panels populate a picker from it, and the picker's first entries are the *oldest* charters in the system. After a few hours of real use — or a single afternoon of conformance suites — the top of that list is a grant that expired an hour ago, or one that was revoked for a reason nobody remembers.
+
+Two things were wrong with that:
+
+- **The product.** The picker handed the operator whatever sat at the top, so both panels opened on a charter whose only possible verdict is *refused*. Nothing was technically wrong with the refusal — the charter really had expired — but a panel that opens on a corpse and says "refused" reads like a fault in the product rather than in the choice.
+- **The gate.** The live UI verifier picked its test subject by matching the picker's option text against the probe scope. Every run of the gate had issued a charter with that scope, so the match found the **oldest** one — the expired one. The verifier then asserted "an in-scope call is ALLOWED" and got "expired". The failure was real but the conclusion was wrong: it looked like the product had broken, when the product was right.
+
+That second one is the serious half. A gate that selects its subject by a fuzzy, non-unique match is a gate that will eventually report a defect that does not exist — and the people who have to decide whether to ship will have learned to ignore it.
+
+**Fix.**
+
+- The pickers now default to the **newest live** charter (`status === 'active'`, latest expiry wins). Every option still prints its status — `fe427235 · expired · …` — so nothing is hidden, and an operator who *wants* to check a dead grant can still pick it.
+- The verifier captures the **delegation id of the charter it just issued** and selects that exact option, and refuses to run if the option is missing or already labelled `expired`/`revoked`. The subject of the test is now unique and is the thing the test actually created.
+
+**Proven by:** `test/renderer.test.js` (two new source-level guards) and the live verifier, now **13/13**, which passes against a ledger holding 150+ charters — the situation that made the old selection fail.
 
 ---
 
