@@ -4,9 +4,15 @@
 // The MCP handshake is proven by the TOOL LIST, not by a state field: a
 // connected server is the one that serves tools.
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const CDP = Number(process.env.MOSAIC_CDP_PORT || 9333);
-const OUT = process.env.SHOT_OUT || 'charter-tab.png';
+// Default to the repository's docs/ folder so a verification run does not
+// litter the working tree with an untracked screenshot at the repo root.
+const OUT =
+  process.env.SHOT_OUT ||
+  path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'screenshot-charter-tab.png');
 
 async function targets() {
   for (const ep of ['/json', '/json/list']) {

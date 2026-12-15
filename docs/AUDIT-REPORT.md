@@ -60,7 +60,7 @@ Phase 0 is deliberately independent of zero-knowledge machinery. It is a signed,
 | Mosaic install | add-on registered (backup written); MCP registered as 17th plugin | **Pass**, 16 pre-existing plugins preserved |
 | Mosaic restart | app closed over CDP and relaunched with its original flags; add-on registry re-read from disk | **Pass** — add-on and MCP both live after restart |
 | Mosaic Vault | box written through the preload bridge, read back through the agent's own `vault:read_box` tool | **Pass** — 7/7 file checks, 5/5 agent-path checks, 8 topics |
-| CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green in runs `49416229431`, `49421162397`, `49421421716`, `49422462512` and `49430241161`; the macOS jobs are **intermittently cancelled** by the runner in other runs (not test failures) — see §10 |
+| CI | GitHub Actions, Node 20 + 22 on Ubuntu/Windows/macOS, plus a service/MCP job | **Pass** — 8/8 jobs green, most recently in run `49435369911` (which includes the single-instance refusal step, §4.3); earlier green runs `49416229431`, `49421162397`, `49421421716`, `49422462512`, `49430241161`, `49430557246`, `49432292052`. The macOS jobs are **intermittently cancelled by the runner** in other runs — a cancelled job has *no steps at all*, which is what distinguishes runner contention from a test failure. See §10 |
 
 **Defects found and fixed during this audit: 11.** All are listed in §5 with root cause and regression coverage. Six of them were found *by this audit*, not by the existing test suite — which is itself a finding (§8).
 
